@@ -1,9 +1,15 @@
 # CP4I on OpenShift Dedicated: deployment scripts
 
 These scripts run on a small VM that the Google Cloud Marketplace listing creates in the customer's
-project. The VM downloads this repository (the `main` branch) every time it starts a new deployment, then
-creates an OpenShift Dedicated cluster on Google Cloud and installs IBM Cloud Pak for Integration on it.
+project. The VM downloads the `gcp-marketplace-automation` branch of this repository every time it starts a
+new deployment, then creates an OpenShift Dedicated cluster on Google Cloud and installs IBM Cloud Pak for
+Integration on it. The VM does **not** read `main`.
 The Terraform that creates the VM is in a separate, private repository.
+
+> **Temporary location.** This repository and branch (`IBM/ibm-integration`, `gcp-marketplace-automation`)
+> are not final. When IBM supplies the final repository, the repository URL and branch in the Terraform
+> package and the branch name in this README must be replaced. The full checklist is in the Terraform
+> repository README ("Temporary values to replace before the production listing").
 
 ## What is here
 
@@ -17,7 +23,8 @@ The Terraform that creates the VM is in a separate, private repository.
 ## Adding a new CP4I version
 
 The version and its license ID are read from `cp4i-ansible/version-files/versions.json`. The highest version
-listed there is the one installed, so a release goes live when its entry is merged to `main`.
+listed there is the one installed, so a release goes live when its entry is merged to
+`gcp-marketplace-automation`.
 
 1. Add `cp4i-ansible/version-files/specs-<version>.json`: the operator versions, channels and catalog image
    digests for that release. It has the same layout as `specs-16.2.0.json`, which follows the files in IBM's
@@ -27,10 +34,11 @@ listed there is the one installed, so a release goes live when its entry is merg
    `16.3.0` or `16.3.0.1`).
 3. Test it on a branch before merging. Deploy once with the branch as the scripts reference and the version
    forced (`scripts_repo_ref = "<branch>"`, `cp4i_version = "16.3.0"`, both hidden Terraform variables).
-4. Merge to `main`. New deployments install the new version. Deployments that already exist are not changed.
+4. Merge to `gcp-marketplace-automation`. New deployments install the new version. Deployments that already
+   exist are not changed.
 
-Do not merge an untested version to `main`: it reaches every new customer. To hold a release back, leave it
-on its branch. The Marketplace listing text must state the installed version; the Searce team updates it when
+Do not merge an untested version to `gcp-marketplace-automation`: it reaches every new customer. To hold a
+release back, leave it on its own branch. The Marketplace listing text must state the installed version; the Searce team updates it when
 the highest version changes.
 
 If a version is listed but its spec file is missing, or a version is named wrongly, the install stops with a

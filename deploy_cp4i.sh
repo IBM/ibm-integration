@@ -28,7 +28,7 @@ fi
 # not from the Marketplace form, so a new release is added by pushing files to GitHub.
 # The highest version listed in versions.json is installed. Versions are compared part by part as
 # numbers, so 16.10.0 is higher than 16.3.0, 14.0.1 is higher than 13.6.1.2, and 14.0.1.2 is higher
-# than 14.0.1 (a version with more parts wins only when all the earlier parts are equal). So a release goes live when its entry is merged to the main branch of the scripts
+# than 14.0.1 (a version with more parts wins only when all the earlier parts are equal). So a release goes live when its entry is merged to the branch the VMs read (gcp-marketplace-automation) of the scripts
 # repository. CP4I_VERSION may pin a specific listed version instead (hidden Terraform variable
 # cp4i_version, for testing). Each version also needs version-files/specs-<version>.json.
 VERSION_DIR="${VERSION_DIR:-/opt/osd-scripts/cp4i-ansible/version-files}"
