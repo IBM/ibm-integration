@@ -1,0 +1,63 @@
+---
+
+- name: Check if instance already exists
+  ansible.builtin.shell: |
+    set timeout 10
+    {{ directories.bin_dir }}/oc get platformnavigator -n {{ instance.namespace }} {{ instance.name }} 2> /dev/null
+    exit 0
+  args:
+    executable: /bin/bash
+  register: query_returnedInfo
+
+- name: Parse returned data to determine if Platform Navigator instance already exists
+  set_fact:
+    instanceExists: "{{True if(query_returnedInfo.stdout | length > 0) else False}}"
+
+- name: Create platform navigator instance definition from the operator's example
+  ansible.builtin.include_tasks:
+    file: ./instance-from-csv.yaml
+  vars:
+    example_subscription: ibm-integration-platform-navigator
+    example_kind: PlatformNavigator
+    example_name: ""
+    example_label: platformnavigator
+    example_license: "{{ cloud_pak.license }}"
+    example_storage_class: ""
+    instance_name: "{{ instance.name }}"
+    instance_file: "{{ directories.tmp_dir }}/pn-instance.yaml"
+  when:
+    - not instanceExists
+
+- name: Apply the platform navigator instance definition
+  ansible.builtin.shell:
+    cmd: "{{ directories.bin_dir }}/oc apply -f {{ directories.tmp_dir }}/pn-instance.yaml"
+  args:
+    executable: /bin/bash
+  register: result
+  # Retry: the cluster API can drop for a few seconds while control plane nodes restart.
+  until: result.rc == 0
+  retries: 8
+  delay: 15
+  when: 
+    - not instanceExists
+
+- name: Output create instance result
+  ansible.builtin.debug:
+    var: result
+  when: 
+    - log_level == "debug"
+
+- name: Wait for instance to be ready (can take up to 60 minutes)
+  ansible.builtin.shell: 
+    cmd: "{{ directories.bin_dir }}/oc get PlatformNavigator -n {{ instance.namespace }} {{ instance.name }} -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}'"
+  args:
+    executable: /bin/bash
+  register: response
+  until: response.stdout == "True"
+  retries: "{{ instance_default.retries }}"
+  delay: "{{ instance_default.retry_delay }}"
+
+- name: Clean up definition file
+  ansible.builtin.file:
+    state: absent
+    path: "{{ directories.tmp_dir }}/pn-instance.yaml"

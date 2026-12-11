@@ -1,0 +1,102 @@
+---
+# Creates one operator subscription and waits for the operator to install.
+#
+# Namespace: a subscription in the spec file may set metadata.namespace. If it does not, it goes in
+# operator.namespace (openshift-operators for a cluster-scoped install).
+# ownNamespace: true in the spec file means the operator is installed in its own namespace with its
+# own OperatorGroup (used for the Red Hat cert-manager operator, which must not share the
+# all-namespaces group in openshift-operators).
+
+- name: Work out the namespace for this subscription
+  ansible.builtin.set_fact:
+    sub_namespace: "{{ item.metadata.namespace | default(operator.namespace, true) }}"
+    sub_own_namespace: "{{ item.ownNamespace | default(false) | bool }}"
+
+- name: Output name of subscription to be created
+  ansible.builtin.debug:
+    msg: "Creating subscription for {{ item.metadata.name }} in namespace {{ sub_namespace }}"
+
+- name: Create the operator's own namespace
+  ansible.builtin.shell: |
+    {{ directories.bin_dir }}/oc get ns {{ sub_namespace }} > /dev/null 2>&1 || {{ directories.bin_dir }}/oc create ns {{ sub_namespace }}
+  args:
+    executable: /bin/bash
+  when: sub_own_namespace
+
+# A namespace must hold exactly one OperatorGroup, so only create one if none is there.
+- name: Check for an existing operator group in the operator's own namespace
+  ansible.builtin.shell: |
+    {{ directories.bin_dir }}/oc get operatorgroup -n {{ sub_namespace }} -o name
+  args:
+    executable: /bin/bash
+  register: existing_og
+  when: sub_own_namespace
+
+- name: Create the operator group definition for the operator's own namespace
+  ansible.builtin.template:
+    src: "./templates/operatorgroup-own.j2"
+    dest: "{{ directories.tmp_dir }}/{{ item.metadata.name }}-operatorgroup.yaml"
+  when:
+    - sub_own_namespace
+    - existing_og.stdout | trim == ""
+
+- name: Apply the operator group definition for the operator's own namespace
+  ansible.builtin.shell:
+    cmd: "{{ directories.bin_dir }}/oc apply -f {{ directories.tmp_dir }}/{{ item.metadata.name }}-operatorgroup.yaml"
+  args:
+    executable: /bin/bash
+  register: apply_result
+  # Retry: the cluster API can drop for a few seconds while control plane nodes restart.
+  until: apply_result.rc == 0
+  retries: 8
+  delay: 15
+  when:
+    - sub_own_namespace
+    - existing_og.stdout | trim == ""
+
+- name: Create the subscription definition
+  ansible.builtin.template:
+    src: "./templates/subscription.j2"
+    dest: "{{ directories.tmp_dir }}/{{ item.metadata.name }}-subscription.yaml"
+
+- name: Apply the subscription definition
+  ansible.builtin.shell:
+    cmd: "{{ directories.bin_dir }}/oc apply -f {{ directories.tmp_dir }}/{{ item.metadata.name }}-subscription.yaml"
+  args:
+    executable: /bin/bash
+  register: result
+  # Retry: the cluster API can drop for a few seconds while control plane nodes restart.
+  until: result.rc == 0
+  retries: 8
+  delay: 15
+
+- name: Output result if debug
+  ansible.builtin.debug:
+    var: result
+  when: log_level == "debug"
+
+- name: Wait for the operator to be installed
+  ansible.builtin.shell: |
+    CSV=$({{ directories.bin_dir }}/oc get subscription -n {{ sub_namespace }} {{ item.metadata.name }} -o jsonpath='{.status.currentCSV}' 2> /dev/null)
+    if [[ -z "$CSV" || "$CSV" == "null" ]]; then
+      echo "PendingCSV"
+    else
+      echo $({{ directories.bin_dir }}/oc get csv -n {{ sub_namespace }} ${CSV} -o jsonpath='{.status.phase}' 2> /dev/null)
+    fi
+    exit 0
+  args:
+    executable: /bin/bash
+  register: response
+  until: response.stdout == "Succeeded"
+  retries: "{{ default.retries }}"
+  delay: "{{ default.retry_delay }}"
+
+- name: Clean up definition files
+  ansible.builtin.file:
+    state: absent
+    path: "{{ directories.tmp_dir }}/{{ item.metadata.name }}-{{ suffix }}.yaml"
+  loop:
+    - subscription
+    - operatorgroup
+  loop_control:
+    loop_var: suffix

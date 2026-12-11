@@ -1,0 +1,22 @@
+---
+
+- name: Create the operator group definition
+  ansible.builtin.template:
+    src: "./templates/operatorgroup.j2"
+    dest: "{{ directories.tmp_dir }}/operatorgroup.yaml"
+
+- name: Apply operator group definition
+  ansible.builtin.shell:
+    cmd: "{{ directories.bin_dir }}/oc apply -f {{ directories.tmp_dir }}/operatorgroup.yaml"
+  args:
+    executable: /bin/bash
+  register: apply_result
+  # Retry: the cluster API can drop for a few seconds while control plane nodes restart.
+  until: apply_result.rc == 0
+  retries: 8
+  delay: 15
+
+- name: Clean up operator group definition
+  ansible.builtin.file:
+    state: absent
+    path: "{{ directories.tmp_dir }}/operatorgroup.yaml"

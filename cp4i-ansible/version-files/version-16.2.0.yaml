@@ -1,0 +1,48 @@
+- name: IBM Cloud Pak for Integration
+  operatorPackageName: ibm-integration-platform-navigator
+  operatorVersion: 8.3.7
+  operatorChannel: v8.3-sc2
+- name: IBM Automation foundation assets
+  operatorPackageName: ibm-integration-asset-repository
+  operatorVersion: 2.1.4
+  operatorChannel: v2.1
+- name: IBM API Connect
+  operatorPackageName: ibm-apiconnect
+  operatorVersion: 8.4.0
+  operatorChannel: v8.4
+- name: IBM App Connect
+  operatorPackageName: ibm-appconnect
+  operatorVersion: 13.7.0
+  operatorChannel: v13.7
+- name: IBM MQ
+  operatorPackageName: ibm-mq
+  operatorVersion: 4.0.5
+  operatorChannel: v4.0-sc2
+- name: IBM Event Streams
+  operatorPackageName: ibm-eventstreams
+  operatorVersion: 13.0.3
+  operatorChannel: v13.0
+- name: IBM Event Endpoint Management
+  operatorPackageName: ibm-eventendpointmanagement
+  operatorVersion: 11.9.1
+  operatorChannel: v11.9
+- name: IBM Event Processing
+  operatorPackageName: ibm-eventprocessing
+  operatorVersion: 1.5.5
+  operatorChannel: v1.5
+- name: IBM Operator for Apache Flink
+  operatorPackageName: ibm-eventautomation-flink
+  operatorVersion: 1.5.5
+  operatorChannel: v1.5
+- name: IBM DataPower Gateway
+  operatorPackageName: datapower-operator
+  operatorVersion: 1.18.8
+  operatorChannel: v1.18-sc2
+- name: IBM Cloud Pak for Integration end-to-end monitoring
+  operatorPackageName: ibm-integration-monitoring
+  operatorVersion: 1.0.2
+  operatorChannel: v1.0
+- name: IBM Cloud Pak foundational services
+  operatorPackageName: ibm-common-service-operator
+  operatorVersion: 4.19.4
+  operatorChannel: v4.19

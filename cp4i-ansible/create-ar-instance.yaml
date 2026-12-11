@@ -1,0 +1,80 @@
+---
+# Creates an Automation assets (AssetRepository) instance.
+# Single replica on block (RWO) storage, as documented by IBM for non-HA deployments.
+
+- name: Use the storage class from the spec file or extra-vars if one is set
+  set_fact:
+    ar_storage_class: "{{ asset_repository.storage_class | default(cloud_pak_inventory.defaults.storage_class, true) | default('', true) }}"
+
+- name: Look up the cluster default storage class
+  ansible.builtin.shell: |
+    {{ directories.bin_dir }}/oc get storageclass -o jsonpath='{range .items[?(@.metadata.annotations.storageclass\.kubernetes\.io/is-default-class=="true")]}{.metadata.name}{"\n"}{end}' | head -1
+  args:
+    executable: /bin/bash
+  register: default_sc
+  when: ar_storage_class == ""
+
+- name: Use the cluster default storage class
+  set_fact:
+    ar_storage_class: "{{ default_sc.stdout | trim }}"
+  when: ar_storage_class == ""
+
+- name: Fail if no storage class is available for Automation assets
+  ansible.builtin.fail:
+    msg: "No storage class set and the cluster has no default storage class. Set defaults.storage_class in the spec file."
+  when: ar_storage_class == ""
+
+- name: Output the storage class used for Automation assets
+  debug:
+    msg: "Automation assets storage class: {{ ar_storage_class }}"
+
+# The definition comes from IBM's example in the operator's ClusterServiceVersion (see
+# instance-from-csv.yaml). The example version, replicas and resources are used as IBM wrote them.
+- name: Create Automation assets instance definition from the operator's example
+  ansible.builtin.include_tasks:
+    file: ./instance-from-csv.yaml
+  vars:
+    example_subscription: ibm-integration-asset-repository
+    example_kind: AssetRepository
+    example_name: "{{ asset_repository.example_name | default('fixed-single', true) }}"
+    example_label: assetrepository
+    example_license: "{{ asset_repository.license | default(cloud_pak.license, true) }}"
+    example_storage_class: "{{ ar_storage_class }}"
+    instance_name: "{{ asset_repository.name }}"
+    instance_file: "{{ directories.tmp_dir }}/ar-instance.yaml"
+
+- name: Apply the Automation assets instance definition
+  ansible.builtin.shell:
+    cmd: "{{ directories.bin_dir }}/oc apply -f {{ directories.tmp_dir }}/ar-instance.yaml"
+  args:
+    executable: /bin/bash
+  register: result
+  # Retry: the cluster API can drop for a few seconds while control plane nodes restart.
+  until: result.rc == 0
+  retries: 8
+  delay: 15
+
+- name: Output create instance result
+  ansible.builtin.debug:
+    var: result
+  when:
+    - log_level == "debug"
+
+# A ready AssetRepository reports status.phase "Ready" and an EMPTY status.conditions list, so the
+# phase is what is checked here (seen on Automation assets 4.4.4). It became ready in about
+# 2 minutes on a healthy cluster. The limit only decides when the deployment stops waiting and
+# reports a warning; the operator keeps working on the instance after that.
+- name: Wait for Automation assets instance to be ready (up to 60 minutes)
+  ansible.builtin.shell:
+    cmd: "{{ directories.bin_dir }}/oc get AssetRepository -n {{ instance.namespace }} {{ asset_repository.name }} -o jsonpath='{.status.phase}'"
+  args:
+    executable: /bin/bash
+  register: response
+  until: response.stdout == "Ready"
+  retries: "{{ asset_repository.retries | default(60) }}"
+  delay: "{{ asset_repository.retry_delay | default(60) }}"
+
+- name: Clean up definition file
+  ansible.builtin.file:
+    state: absent
+    path: "{{ directories.tmp_dir }}/ar-instance.yaml"

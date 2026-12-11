@@ -1,0 +1,268 @@
+{
+  "defaults": {
+    "namespace": "openshift-operators",
+    "instanceNamespace": "cp4i",
+    "clusterScoped": "true",
+    "replicas": 1,
+    "storage_class": "",
+    "assetRepositoryVersion": "4.4"
+  },
+  "catalogSources": [
+    {
+      "name": "ibm-integration-platform-navigator-catalog",
+      "displayName": "ibm-integration-platform-navigator-8.3.7",
+      "image": "icr.io/cpopen/ibm-integration-platform-navigator-catalog@sha256:809be3164cff96dcd94dca3d3728f765ef04c7229c88ee5a6cd52e3b44b14a12",
+      "publisher": "IBM",
+      "sourceType": "grpc",
+      "registryUpdate": "30m0s"
+    },
+    {
+      "name": "ibm-integration-asset-repository-catalog",
+      "displayName": "ibm-integration-asset-repository-2.1.4-linux-amd64",
+      "image": "icr.io/cpopen/ibm-integration-asset-repository-catalog@sha256:4bf29db2774328a763772330431165936cb6a80ea0ce06e0fa8f91568618f23f",
+      "publisher": "IBM",
+      "sourceType": "grpc",
+      "registryUpdate": "30m0s"
+    },
+    {
+      "name": "ibm-apiconnect-catalog",
+      "displayName": "ibm-apiconnect-8.4.0",
+      "image": "icr.io/cpopen/ibm-apiconnect-catalog@sha256:3dc74554059b962bd89a230f98151af801885c7d873b28e18a78e189d842755e",
+      "publisher": "IBM",
+      "sourceType": "grpc",
+      "registryUpdate": "30m0s"
+    },
+    {
+      "name": "ibm-datapower-operator-catalog",
+      "displayName": "ibm-datapower-operator-1.18.8",
+      "image": "icr.io/cpopen/datapower-operator-catalog@sha256:330dc292408ece099d8bc9960cd820076bc71bced31a5381dd79293ec4dd9679",
+      "publisher": "IBM",
+      "sourceType": "grpc",
+      "registryUpdate": "30m0s"
+    },
+    {
+      "name": "appconnect-operator-catalogsource",
+      "displayName": "ibm-appconnect-13.7.0",
+      "image": "icr.io/cpopen/appconnect-operator-catalog@sha256:1aa60bc04039b563dddc72fc75e82561725dfe66353e6147ab5d0d6de095b082",
+      "publisher": "IBM",
+      "sourceType": "grpc",
+      "registryUpdate": "30m0s"
+    },
+    {
+      "name": "ibmmq-operator-catalogsource",
+      "displayName": "ibm-mq-4.0.5",
+      "image": "icr.io/cpopen/ibm-mq-operator-catalog@sha256:2a588d7c0f113bbccfe7bd840766e3aba255ea13a2aa325f288c15d22f49a505",
+      "publisher": "IBM",
+      "sourceType": "grpc",
+      "registryUpdate": "30m0s"
+    },
+    {
+      "name": "ibm-eventstreams",
+      "displayName": "ibm-eventstreams-13.0.3",
+      "image": "icr.io/cpopen/ibm-eventstreams-catalog@sha256:03c3a63ef688d436dd3006ebc1e6ea9b4316c94006a5e3badc89999c846fe6fb",
+      "publisher": "IBM",
+      "sourceType": "grpc",
+      "registryUpdate": "30m0s"
+    },
+    {
+      "name": "ibm-eventendpointmanagement-catalog",
+      "displayName": "ibm-eventendpointmanagement-11.9.1",
+      "image": "icr.io/cpopen/ibm-eventendpointmanagement-operator-catalog@sha256:3e8cdcca83c2ab59f49947b0fc08620505454dc3fb4f638bbeb2fcd62246a761",
+      "publisher": "IBM",
+      "sourceType": "grpc",
+      "registryUpdate": "30m0s"
+    },
+    {
+      "name": "ibm-eventprocessing-catalog",
+      "displayName": "ibm-eventprocessing-1.5.5",
+      "image": "icr.io/cpopen/ibm-eventprocessing-operator-catalog@sha256:4e788cd7fe0f3c446fb9d6014aae1f49cfffeef8eb254b0f70b2f4cb08a19f47",
+      "publisher": "IBM",
+      "sourceType": "grpc",
+      "registryUpdate": "30m0s"
+    },
+    {
+      "name": "ibm-eventautomation-flink-catalog",
+      "displayName": "ibm-eventautomation-flink-1.5.5",
+      "image": "icr.io/cpopen/ibm-eventautomation-flink-operator-catalog@sha256:c1e357e61d8e480444c09e9434dbd3336f6f34b9cf4ff3202ecdec0d6ec3f25e",
+      "publisher": "IBM",
+      "sourceType": "grpc",
+      "registryUpdate": "30m0s"
+    },
+    {
+      "name": "ibm-integration-monitoring-catalog",
+      "displayName": "ibm-integration-monitoring-1.0.2-linux-amd64",
+      "image": "icr.io/cpopen/ibm-integration-monitoring-catalog@sha256:2c8d90acbf0d7ae4ef79980d0417e1a6a5b61c672fe6ddf94645a76972ff62fb",
+      "publisher": "IBM",
+      "sourceType": "grpc",
+      "registryUpdate": "30m0s"
+    },
+    {
+      "name": "opencloud-operators",
+      "displayName": "ibm-cp-common-services-4.19.4",
+      "image": "icr.io/cpopen/ibm-common-service-catalog@sha256:baa9101e387dc789c1954bb4462154f1abca0f20dda4c463964b938658feb261",
+      "publisher": "IBM",
+      "sourceType": "grpc",
+      "registryUpdate": "30m0s"
+    }
+  ],
+  "subscriptions": [
+    {
+      "name": "Red Hat Certificate Manager",
+      "metadata": {
+        "name": "openshift-cert-manager-operator",
+        "namespace": "cert-manager-operator"
+      },
+      "ownNamespace": true,
+      "spec": {
+        "name": "openshift-cert-manager-operator",
+        "channel": "stable-v1",
+        "source": "redhat-operators",
+        "installPlanApproval": "Automatic"
+      }
+    },
+    {
+      "name": "IBM Cloud Pak for Integration",
+      "metadata": {
+        "name": "ibm-integration-platform-navigator"
+      },
+      "spec": {
+        "name": "ibm-integration-platform-navigator",
+        "channel": "v8.3-sc2",
+        "source": "ibm-integration-platform-navigator-catalog",
+        "installPlanApproval": "Automatic"
+      }
+    },
+    {
+      "name": "IBM Automation foundation assets",
+      "metadata": {
+        "name": "ibm-integration-asset-repository"
+      },
+      "spec": {
+        "name": "ibm-integration-asset-repository",
+        "channel": "v2.1",
+        "source": "ibm-integration-asset-repository-catalog",
+        "installPlanApproval": "Automatic"
+      }
+    },
+    {
+      "name": "IBM DataPower Gateway",
+      "metadata": {
+        "name": "datapower-operator"
+      },
+      "spec": {
+        "name": "datapower-operator",
+        "channel": "v1.18-sc2",
+        "source": "ibm-datapower-operator-catalog",
+        "installPlanApproval": "Automatic"
+      }
+    },
+    {
+      "name": "IBM API Connect",
+      "metadata": {
+        "name": "ibm-apiconnect"
+      },
+      "spec": {
+        "name": "ibm-apiconnect",
+        "channel": "v8.4",
+        "source": "ibm-apiconnect-catalog",
+        "installPlanApproval": "Automatic"
+      }
+    },
+    {
+      "name": "IBM App Connect",
+      "metadata": {
+        "name": "ibm-appconnect"
+      },
+      "spec": {
+        "name": "ibm-appconnect",
+        "channel": "v13.7",
+        "source": "appconnect-operator-catalogsource",
+        "installPlanApproval": "Automatic"
+      }
+    },
+    {
+      "name": "IBM MQ",
+      "metadata": {
+        "name": "ibm-mq"
+      },
+      "spec": {
+        "name": "ibm-mq",
+        "channel": "v4.0-sc2",
+        "source": "ibmmq-operator-catalogsource",
+        "installPlanApproval": "Automatic"
+      }
+    },
+    {
+      "name": "IBM Event Streams",
+      "metadata": {
+        "name": "ibm-eventstreams"
+      },
+      "spec": {
+        "name": "ibm-eventstreams",
+        "channel": "v13.0",
+        "source": "ibm-eventstreams",
+        "installPlanApproval": "Automatic"
+      }
+    },
+    {
+      "name": "IBM Event Endpoint Management",
+      "metadata": {
+        "name": "ibm-eventendpointmanagement"
+      },
+      "spec": {
+        "name": "ibm-eventendpointmanagement",
+        "channel": "v11.9",
+        "source": "ibm-eventendpointmanagement-catalog",
+        "installPlanApproval": "Automatic"
+      }
+    },
+    {
+      "name": "IBM Operator for Apache Flink",
+      "metadata": {
+        "name": "ibm-eventautomation-flink"
+      },
+      "spec": {
+        "name": "ibm-eventautomation-flink",
+        "channel": "v1.5",
+        "source": "ibm-eventautomation-flink-catalog",
+        "installPlanApproval": "Automatic"
+      }
+    },
+    {
+      "name": "IBM Event Processing",
+      "metadata": {
+        "name": "ibm-eventprocessing"
+      },
+      "spec": {
+        "name": "ibm-eventprocessing",
+        "channel": "v1.5",
+        "source": "ibm-eventprocessing-catalog",
+        "installPlanApproval": "Automatic"
+      }
+    },
+    {
+      "name": "IBM Cloud Pak for Integration end-to-end monitoring",
+      "metadata": {
+        "name": "ibm-integration-monitoring"
+      },
+      "spec": {
+        "name": "ibm-integration-monitoring",
+        "channel": "v1.0",
+        "source": "ibm-integration-monitoring-catalog",
+        "installPlanApproval": "Automatic"
+      }
+    },
+    {
+      "name": "IBM Cloud Pak foundational services",
+      "metadata": {
+        "name": "ibm-common-service-operator"
+      },
+      "spec": {
+        "name": "ibm-common-service-operator",
+        "channel": "v4.19",
+        "source": "opencloud-operators",
+        "installPlanApproval": "Automatic"
+      }
+    }
+  ]
+}

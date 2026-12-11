@@ -1,0 +1,268 @@
+---
+- name: Install IBM Cloud Pak for Integration
+  hosts: localhost
+
+  vars:
+    ansible_python_interpreter: "/usr/bin/python3"
+    # The IBM entitlement key is read from the environment so it never appears in a file or on a
+    # command line. It can still be passed as an extra-var.
+    entitlementKey: "{{ lookup('env', 'CP4I_ENTITLEMENT_KEY') }}"
+    log_level: "info"
+    # version and license are set by deploy_cp4i.sh from version-files/versions.json (single source).
+    cloud_pak:
+      license_accepted: false
+    operator:
+      scope: "cluster"
+      namespace: "openshift-operators"
+    instance:
+      name: "platform-navigator"
+      namespace: "cp4i"
+    services_namespace: "ibm-common-services"
+    asset_repository:
+      enabled: true
+      name: "automation-assets"
+      # Which of the operator's example Automation assets definitions to use (single replica, block storage).
+      example_name: "fixed-single"
+      storage_class: ""
+      # Leave empty to use cloud_pak.license. Set only if the operator rejects that ID.
+      license: ""
+    # Platform UI wait: 45 x 60 s = 45 minutes. It took about 4 minutes once its prerequisites
+    # were in place; IBM's own status message says its Keycloak link can take up to 15 minutes.
+    instance_default:
+      retries: 45
+      retry_delay: 60
+    directories:
+      bin_dir: "/usr/local/bin"
+      tmp_dir: "/tmp"
+    cluster:
+      api_server: "cluster_url"
+      username: "username"
+      password: "password"
+    default:
+      retries: 60
+      retry_delay: 15
+
+  tasks:
+
+    - name: Stop if the CP4I version or license was not supplied
+      ansible.builtin.assert:
+        that:
+          - cloud_pak.version is defined
+          - cloud_pak.license is defined
+        fail_msg: "cloud_pak.version and cloud_pak.license are not set. deploy_cp4i.sh reads them from version-files/versions.json and passes them in; when running the playbook by hand, pass them with --extra-vars."
+
+    - name: Check if oc client is already installed
+      ansible.builtin.stat:
+        path: "{{ directories.bin_dir }}/oc"
+      register: oc_file
+
+    - name: Install oc client if not already installed
+      ansible.builtin.include_tasks:
+        file: install-oc.yaml
+      when: not oc_file.stat.exists
+
+    - name: Print values of variables
+      debug:
+        msg:
+          - "cloud_pak.version: {{ cloud_pak.version }}"
+          - "cloud_pak.license: {{ cloud_pak.license }}"
+          - "cloud_pak.license_accepted: {{ cloud_pak.license_accepted }}"
+          - "operator.scope: {{ operator.scope }}"
+          - "operator.namespace: {{ operator.namespace }}"
+          - "instance.name: {{ instance.name }}"
+          - "instance.namespace: {{ instance.namespace }}"
+          - "cluster.api_server: {{ cluster.api_server }}"
+          - "cluster.username: {{ cluster.username }}"
+    #     - "cluster.password: {{ cluster.password }}"
+
+    - name: Check if already logged into cluster
+      ansible.builtin.shell: |
+        set timeout 30
+        {{ directories.bin_dir }}/oc status 2> /dev/null
+        exit 0
+      args:
+        executable: /bin/bash
+      register: response
+
+    - name: Login to OpenShift cluster if not already logged in
+      ansible.builtin.include_tasks:
+        file: ./oc-login.yaml
+      when: response.stdout == ""
+
+    - name: Create template directory if not already in place
+      ansible.builtin.file:
+        path: ./templates
+        state: directory
+      
+    # Following is required as some implementations download templates and playbooks to a single directory
+    - name: Copy templates to template directory
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: ./templates/
+      with_fileglob:
+        - ./*.j2
+
+    - name: Include spec file variables
+      ansible.builtin.include_vars:
+        file: "./version-files/specs-{{ cloud_pak.version }}.json"
+        name: cloud_pak_inventory
+
+    # A new OSD cluster restarts its control plane nodes one at a time after it is created. This
+    # waits until every cluster operator has been healthy for 1 minute, for at most 15 minutes, and
+    # then carries on either way. The steps that follow retry, so a short API drop during a late
+    # node restart does not fail the deployment.
+    - name: Wait for cluster to be available
+      ansible.builtin.shell: |
+        {{ directories.bin_dir }}/oc adm wait-for-stable-cluster --minimum-stable-period=1m --timeout=15m
+        exit 0
+      args:
+        executable: /bin/bash
+
+    - name: Check if operator namespace exists
+      ansible.builtin.shell: |
+        set timeout 60
+        {{ directories.bin_dir }}/oc get ns {{ operator.namespace }} 2> /dev/null
+        exit 0
+      register: query_returnedInfo
+
+    - name: Parse returned data to determine if operator namespace already exists
+      set_fact:
+        operatorNamespaceExists: "{{True if(query_returnedInfo.stdout | length > 0) else False}}"
+    
+    - name: Create operator namespace
+      ansible.builtin.shell: |
+        set timeout 300
+        {{ directories.bin_dir }}/oc create ns {{ operator.namespace }}
+        exit 0
+      when: not operatorNamespaceExists
+
+    - name: Check if instance namespace exists
+      ansible.builtin.shell: |
+        set timeout 60
+        {{ directories.bin_dir }}/oc get ns {{ instance.namespace }} 2> /dev/null
+        exit 0
+      register: query_returnedInfo
+
+    - name: Parse returned data to determine if instance namespace already exists
+      set_fact:
+        instanceNamespaceExists: "{{True if(query_returnedInfo.stdout | length > 0) else False}}"
+    
+    - name: Create instance namespace
+      ansible.builtin.shell: |
+        set timeout 300
+        {{ directories.bin_dir }}/oc create ns {{ instance.namespace }}
+        exit 0
+      when: not instanceNamespaceExists
+
+    # With the operators installed for all namespaces, the Platform UI needs this namespace to exist
+    # for its Keycloak and Postgres services. Nothing creates it automatically; without it the
+    # Platform UI stays "Blocked" (KeycloakBlocked). The name is the operators' default
+    # (servicesNamespace in the ibm-integration-services-config ConfigMap).
+    - name: Create the namespace for the shared Keycloak and Postgres services
+      ansible.builtin.shell: |
+        {{ directories.bin_dir }}/oc get ns {{ services_namespace }} > /dev/null 2>&1 || {{ directories.bin_dir }}/oc create ns {{ services_namespace }}
+      args:
+        executable: /bin/bash
+
+    - name: Check if entitlement key already exists
+      ansible.builtin.shell: |
+        set timeout 300
+        {{ directories.bin_dir }}/oc get secret -n {{ instance.namespace }} ibm-entitlement-key 2> /dev/null
+        exit 0
+      args:
+        executable: /bin/bash
+      register: query_returnedInfo
+
+    - name: Parse returned data to determine if secret already exists
+      set_fact:
+        secretExists: "{{True if(query_returnedInfo.stdout | length > 0) else False}}"
+
+    - name: Fail if IBM entitlement key is not provided and secret not created
+      ansible.builtin.fail:
+        msg: "IBM Entitlement Key not provided."
+      when: 
+        - (entitlementKey is not defined) or (entitlementKey == "")
+        - not secretExists
+
+    # The key is handed to the shell through the environment and written only to a private
+    # temporary file, so it does not show up in the process list or in the Ansible log.
+    - name: Create the entitlement key secret
+      ansible.builtin.shell: |
+        set -euo pipefail
+        umask 077
+        WORK=$(mktemp -d)
+        trap 'rm -rf "$WORK"' EXIT
+        export ENTITLEMENT_AUTH=$(printf 'cp:%s' "$ENTITLEMENT_KEY" | base64 | tr -d '\n')
+        jq -n '{auths: {"cp.icr.io": {username: "cp", password: env.ENTITLEMENT_KEY, auth: env.ENTITLEMENT_AUTH}}}' > "$WORK/.dockerconfigjson"
+        {{ directories.bin_dir }}/oc create secret generic ibm-entitlement-key --type=kubernetes.io/dockerconfigjson --from-file=.dockerconfigjson="$WORK/.dockerconfigjson" -n {{ instance.namespace }}
+      args:
+        executable: /bin/bash
+      environment:
+        ENTITLEMENT_KEY: "{{ entitlementKey }}"
+      when:
+        - not secretExists
+        - entitlementKey is defined
+        - entitlementKey != ""
+      register: result
+
+    - name: Update cluster global pull secret with entitlement key
+      ansible.builtin.shell: |
+        set -euo pipefail
+        umask 077
+        WORK=$(mktemp -d)
+        trap 'rm -rf "$WORK"' EXIT
+        export ENTITLEMENT_AUTH=$(printf 'cp:%s' "$ENTITLEMENT_KEY" | base64 | tr -d '\n')
+        {{ directories.bin_dir }}/oc extract secret/pull-secret -n openshift-config --keys=.dockerconfigjson --to="$WORK" --confirm
+        jq '.auths["cp.icr.io"] = {auth: env.ENTITLEMENT_AUTH}' "$WORK/.dockerconfigjson" > "$WORK/merged.json"
+        {{ directories.bin_dir }}/oc set data secret/pull-secret -n openshift-config --from-file=.dockerconfigjson="$WORK/merged.json"
+      args:
+        executable: /bin/bash
+      register: pull_secret_result
+      until: pull_secret_result.rc == 0
+      retries: 8
+      delay: 15
+      environment:
+        ENTITLEMENT_KEY: "{{ entitlementKey }}"
+      when:
+        - entitlementKey is defined
+        - entitlementKey != ""
+
+    - name: Create catalog source definitions
+      ansible.builtin.include_tasks:
+        file: ./create-catalog.yaml
+      loop: "{{ cloud_pak_inventory.catalogSources }}"
+
+    - name: Create the operator group definition
+      ansible.builtin.include_tasks:
+        file: ./create-og.yaml
+      when: operator.scope == "namespace"
+
+    - name: Create the subscriptions
+      ansible.builtin.include_tasks:
+        file: ./create-subscription.yaml
+      loop: "{{ cloud_pak_inventory.subscriptions }}"
+
+    - name: Create the platform navigator instance
+      ansible.builtin.include_tasks:
+        file: ./create-pn-instance.yaml
+      when: cloud_pak.license_accepted | bool
+
+    # Automation assets is optional for the rest of the installation. If it does not become ready,
+    # the deployment still finishes; the problem is recorded and reported as a warning.
+    - name: Create the Automation assets instance
+      when:
+        - cloud_pak.license_accepted | bool
+        - asset_repository.enabled | bool
+      block:
+        - name: Create the Automation assets instance and wait for it
+          ansible.builtin.include_tasks:
+            file: ./create-ar-instance.yaml
+      rescue:
+        - name: Record that Automation assets is not ready
+          ansible.builtin.copy:
+            content: "Automation assets instance '{{ asset_repository.name }}' in namespace '{{ instance.namespace }}' did not become ready.\n"
+            dest: "{{ directories.tmp_dir }}/cp4i-automation-assets-warning"
+
+        - name: Warn that Automation assets is not ready
+          ansible.builtin.debug:
+            msg: "WARNING: Automation assets instance '{{ asset_repository.name }}' in namespace '{{ instance.namespace }}' was not created or did not become ready (step: {{ ansible_failed_task.name | default('unknown') }}). {{ (ansible_failed_result.stderr | default('', true)) | trim }} The rest of the installation is complete. Check it with: oc get assetrepository -n {{ instance.namespace }}"

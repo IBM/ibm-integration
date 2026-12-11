@@ -1,0 +1,68 @@
+---
+# Builds an instance definition from the example that the installed operator publishes in its
+# ClusterServiceVersion (the "alm-examples" annotation). That is the same YAML IBM tells customers to
+# start from, so it stays in step with the operator version and is not copied into this repository.
+#
+# Only the fields that must be ours are overridden: name, namespace, the backup label, license
+# acceptance, the license ID and, for Automation assets, the two storage classes. Everything else
+# (version, replicas, resources, ...) is taken from the example as IBM wrote it.
+#
+# Inputs, set by the caller:
+#   example_subscription   Subscription of the operator that publishes the example
+#   example_kind           Kind to build (PlatformNavigator, AssetRepository)
+#   example_name           Name of the example to use; blank = the first example of that kind
+#   example_label          Value of the backup.integration.ibm.com/component label
+#   example_license        License ID to set
+#   example_storage_class  Storage class for the Automation assets volumes; blank = leave as is
+#   instance_name          Name of the instance to create
+#   instance_file          File to write
+
+- name: Find the installed operator version (ClusterServiceVersion) of {{ example_subscription }}
+  ansible.builtin.shell: |
+    {{ directories.bin_dir }}/oc get subscription -n {{ operator.namespace }} {{ example_subscription }} -o jsonpath='{.status.installedCSV}'
+  args:
+    executable: /bin/bash
+  register: example_csv
+  changed_when: false
+
+- name: Stop if the operator has no installed version yet
+  ansible.builtin.assert:
+    that:
+      - example_csv.stdout | trim != ""
+    fail_msg: "Subscription {{ example_subscription }} has no installed ClusterServiceVersion, so its example {{ example_kind }} cannot be read."
+
+- name: Build the {{ example_kind }} definition from the operator's example
+  ansible.builtin.shell: |
+    set -euo pipefail
+    CSV="{{ example_csv.stdout | trim }}"
+    EXAMPLES=$({{ directories.bin_dir }}/oc get csv "$CSV" -n {{ operator.namespace }} -o jsonpath='{.metadata.annotations.alm-examples}')
+    if [ -z "$EXAMPLES" ]; then
+      echo "The operator $CSV publishes no example resources (alm-examples)." >&2
+      exit 2
+    fi
+    EXAMPLE=$(printf '%s' "$EXAMPLES" | jq -c --arg kind "$EXAMPLE_KIND" --arg name "$EXAMPLE_NAME" '[.[] | select(.kind == $kind and ($name == "" or .metadata.name == $name))][0]')
+    if [ "$EXAMPLE" = "null" ]; then
+      echo "The operator $CSV has no example of kind $EXAMPLE_KIND${EXAMPLE_NAME:+ named $EXAMPLE_NAME}. Examples it has: $(printf '%s' "$EXAMPLES" | jq -r '[.[] | .kind + "/" + .metadata.name] | join(", ")')" >&2
+      exit 3
+    fi
+    printf '%s' "$EXAMPLE" | jq \
+      --arg name "$INSTANCE_NAME" --arg ns "$INSTANCE_NAMESPACE" --arg label "$EXAMPLE_LABEL" \
+      --arg license "$EXAMPLE_LICENSE" --arg sc "$EXAMPLE_STORAGE_CLASS" '
+        .metadata.name = $name
+        | .metadata.namespace = $ns
+        | .metadata.labels = ((.metadata.labels // {}) + {"backup.integration.ibm.com/component": $label})
+        | .spec.license.accept = true
+        | .spec.license.license = $license
+        | if $sc != "" then (.spec.storage.assetDataVolume.class = $sc | .spec.storage.couchVolume.class = $sc) else . end
+      ' > "$INSTANCE_FILE"
+  args:
+    executable: /bin/bash
+  environment:
+    EXAMPLE_KIND: "{{ example_kind }}"
+    EXAMPLE_NAME: "{{ example_name }}"
+    EXAMPLE_LABEL: "{{ example_label }}"
+    EXAMPLE_LICENSE: "{{ example_license }}"
+    EXAMPLE_STORAGE_CLASS: "{{ example_storage_class }}"
+    INSTANCE_NAME: "{{ instance_name }}"
+    INSTANCE_NAMESPACE: "{{ instance.namespace }}"
+    INSTANCE_FILE: "{{ instance_file }}"
