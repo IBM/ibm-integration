@@ -204,6 +204,8 @@
         - entitlementKey is defined
         - entitlementKey != ""
       register: result
+      # Keeps the key out of the Ansible output at any verbosity and in failure output.
+      no_log: true
 
     - name: Update cluster global pull secret with entitlement key
       ansible.builtin.shell: |
@@ -226,6 +228,8 @@
       when:
         - entitlementKey is defined
         - entitlementKey != ""
+      # Keeps the key out of the Ansible output at any verbosity and in failure output.
+      no_log: true
 
     - name: Create catalog source definitions
       ansible.builtin.include_tasks:

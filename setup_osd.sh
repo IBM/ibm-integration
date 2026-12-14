@@ -359,7 +359,46 @@ if command -v oc &>/dev/null && ! oc whoami &>/dev/null; then
     ADMIN_USER_SECRET_NAME=$(get_metadata "osd-cluster-admin-username-secret-name" "${VPC_NAME}-osd-cluster-admin-username")
     ADMIN_PASS_SECRET_NAME=$(get_metadata "osd-cluster-admin-password-secret-name" "${VPC_NAME}-osd-cluster-admin-password")
 
-    echo -e "${BLUE}1. Creating htpasswd IDP 'admin-idp' for user '${CLUSTER_ADMIN_USER}'...${NC}"
+    # Store the credentials in Secret Manager BEFORE the IDP is created. A failed write stops the
+    # run here, while nothing in the cluster uses the password yet, instead of leaving a cluster
+    # admin whose password was never saved. Errors are reported, not hidden.
+    # store_admin_secret <secret-name> <value>: prints gcloud's error and returns 1 on failure.
+    store_admin_secret() {
+      local name="$1" value="$2" out
+      # Terraform creates both secrets; create one only if it is missing (manual runs).
+      if ! gcloud secrets describe "$name" --project="${PROJECT_ID}" &>/dev/null; then
+        if ! out="$(gcloud secrets create "$name" --replication-policy=automatic --project="${PROJECT_ID}" 2>&1)" \
+           && ! echo "$out" | grep -qi "already exists"; then
+          echo "$out" | tail -n 3 | tr '\n' ' '
+          return 1
+        fi
+      fi
+      if ! out="$(printf '%s' "$value" | gcloud secrets versions add "$name" --data-file=- --project="${PROJECT_ID}" 2>&1)"; then
+        echo "$out" | tail -n 3 | tr '\n' ' '
+        return 1
+      fi
+    }
+
+    if command -v gcloud &>/dev/null; then
+      PROJECT_ID="${PROJECT_ID:-$(gcloud config get-value project 2>/dev/null || echo "")}"
+    fi
+    if command -v gcloud &>/dev/null && [ -n "${PROJECT_ID:-}" ]; then
+      echo -e "${BLUE}1. Storing OSD cluster credentials in GCP Secret Manager...${NC}"
+      if ! STORE_ERROR="$(store_admin_secret "${ADMIN_USER_SECRET_NAME}" "${CLUSTER_ADMIN_USER}")"; then
+        log_step "STORE_CLUSTER_SECRETS" "FAILURE" "Could not store the cluster admin username in secret '${ADMIN_USER_SECRET_NAME}': ${STORE_ERROR}. Check that the secret exists and that the VM's service account may add versions to it."
+        exit 1
+      fi
+      if ! STORE_ERROR="$(store_admin_secret "${ADMIN_PASS_SECRET_NAME}" "${CLUSTER_ADMIN_PASS}")"; then
+        log_step "STORE_CLUSTER_SECRETS" "FAILURE" "Could not store the cluster admin password in secret '${ADMIN_PASS_SECRET_NAME}': ${STORE_ERROR}. Check that the secret exists and that the VM's service account may add versions to it."
+        exit 1
+      fi
+      log_step "STORE_CLUSTER_SECRETS" "SUCCESS" "Stored OSD cluster admin credentials in Secret Manager (secrets: ${ADMIN_USER_SECRET_NAME}, ${ADMIN_PASS_SECRET_NAME})"
+      echo -e "${GREEN}Credentials stored in Secret Manager: ${ADMIN_USER_SECRET_NAME} & ${ADMIN_PASS_SECRET_NAME}${NC}"
+    else
+      log_step "STORE_CLUSTER_SECRETS" "WARNING" "gcloud or the project ID is not available, so the cluster admin credentials were NOT stored in Secret Manager."
+    fi
+
+    echo -e "${BLUE}2. Creating htpasswd IDP 'admin-idp' for user '${CLUSTER_ADMIN_USER}'...${NC}"
     # Keep the command output (with the password masked) so a rejection is visible in the log.
     if IDP_OUTPUT="$(ocm create idp \
       --cluster="${CLUSTER_ID}" \
@@ -379,7 +418,7 @@ if command -v oc &>/dev/null && ! oc whoami &>/dev/null; then
       fi
     fi
 
-    echo -e "${BLUE}2. Adding user '${CLUSTER_ADMIN_USER}' to group 'cluster-admins'...${NC}"
+    echo -e "${BLUE}3. Adding user '${CLUSTER_ADMIN_USER}' to group 'cluster-admins'...${NC}"
     if USER_OUTPUT="$(ocm create user "${CLUSTER_ADMIN_USER}" \
       --cluster="${CLUSTER_ID}" \
       --group=cluster-admins 2>&1)"; then
@@ -391,25 +430,6 @@ if command -v oc &>/dev/null && ! oc whoami &>/dev/null; then
       else
         log_step "CLUSTER_ADMIN_IDP" "FAILURE" "ocm create user failed: ${USER_OUTPUT}"
         exit 1
-      fi
-    fi
-
-    # Store created credentials in GCP Secret Manager immediately so they are preserved
-    if command -v gcloud &>/dev/null; then
-      PROJECT_ID="${PROJECT_ID:-$(gcloud config get-value project 2>/dev/null || echo "")}"
-      if [ -n "$PROJECT_ID" ]; then
-        echo -e "${BLUE}3. Storing OSD cluster credentials in GCP Secret Manager...${NC}"
-        
-        # Ensure secret containers exist
-        gcloud secrets create "${ADMIN_USER_SECRET_NAME}" --replication-policy=automatic --project="${PROJECT_ID}" &>/dev/null || true
-        gcloud secrets create "${ADMIN_PASS_SECRET_NAME}" --replication-policy=automatic --project="${PROJECT_ID}" &>/dev/null || true
-
-        # Add versions
-        echo -n "${CLUSTER_ADMIN_USER}" | gcloud secrets versions add "${ADMIN_USER_SECRET_NAME}" --data-file=- --project="${PROJECT_ID}" &>/dev/null || true
-        echo -n "${CLUSTER_ADMIN_PASS}" | gcloud secrets versions add "${ADMIN_PASS_SECRET_NAME}" --data-file=- --project="${PROJECT_ID}" &>/dev/null || true
-
-        log_step "STORE_CLUSTER_SECRETS" "SUCCESS" "Stored OSD cluster admin credentials in Secret Manager (secrets: ${ADMIN_USER_SECRET_NAME}, ${ADMIN_PASS_SECRET_NAME})"
-        echo -e "${GREEN}Credentials stored in Secret Manager: ${ADMIN_USER_SECRET_NAME} & ${ADMIN_PASS_SECRET_NAME}${NC}"
       fi
     fi
 

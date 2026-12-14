@@ -80,11 +80,12 @@ validate_preflight() {
 
     # Helper: run gcloud describe and distinguish "permission denied" vs "not found"
     # Returns: 0=found, 1=not_found, 2=permission_denied
+    # The callers run under `set -e`, so the failing command is tested inside `if` here and the
+    # result is collected with `|| rc=$?` at each call. A bare failing command would end the
+    # script before the result could be looked at.
     _gcloud_check() {
-      local output err_output
-      err_output=$("$@" 2>&1 >/dev/null)
-      local rc=$?
-      if [ $rc -eq 0 ]; then return 0; fi
+      local err_output
+      if err_output=$("$@" 2>&1 >/dev/null); then return 0; fi
       if echo "$err_output" | grep -qi "permission\|PERMISSION_DENIED\|Required.*permission\|403"; then
         return 2
       fi
@@ -92,9 +93,9 @@ validate_preflight() {
     }
 
     # Check VPC exists
+    local vpc_rc=0
     _gcloud_check gcloud compute networks describe "$VPC_NAME" \
-      --project="$PROJECT_ID" --format="value(name)"
-    local vpc_rc=$?
+      --project="$PROJECT_ID" --format="value(name)" || vpc_rc=$?
     if [ $vpc_rc -eq 1 ]; then
       log_step "PREFLIGHT" "FAILURE" \
         "VPC '$VPC_NAME' does not exist in project '$PROJECT_ID'. Create the VPC as a prerequisite before deploying. See EXISTING_VPC.md."
@@ -108,9 +109,9 @@ validate_preflight() {
 
     # Check master subnet exists
     if [ -n "$MASTER_SUBNET" ] && [ -n "$REGION" ]; then
+      local mrc=0
       _gcloud_check gcloud compute networks subnets describe "$MASTER_SUBNET" \
-        --region="$REGION" --project="$PROJECT_ID" --format="value(name)"
-      local mrc=$?
+        --region="$REGION" --project="$PROJECT_ID" --format="value(name)" || mrc=$?
       if [ $mrc -eq 1 ]; then
         log_step "PREFLIGHT" "FAILURE" \
           "Master subnet '$MASTER_SUBNET' does not exist in region '$REGION'. Create it as a prerequisite. See EXISTING_VPC.md."
@@ -124,9 +125,9 @@ validate_preflight() {
 
     # Check worker subnet exists
     if [ -n "$WORKER_SUBNET" ] && [ -n "$REGION" ]; then
+      local wrc=0
       _gcloud_check gcloud compute networks subnets describe "$WORKER_SUBNET" \
-        --region="$REGION" --project="$PROJECT_ID" --format="value(name)"
-      local wrc=$?
+        --region="$REGION" --project="$PROJECT_ID" --format="value(name)" || wrc=$?
       if [ $wrc -eq 1 ]; then
         log_step "PREFLIGHT" "FAILURE" \
           "Worker subnet '$WORKER_SUBNET' does not exist in region '$REGION'. Create it as a prerequisite. See EXISTING_VPC.md."
