@@ -43,6 +43,14 @@ elif [ -f "./wait_for.sh" ]; then
   source "./wait_for.sh"
 fi
 
+# Sign-in and identity-provider helpers that keep the admin password off command lines.
+# shellcheck source=/dev/null
+if [ -f /opt/osd-scripts/cluster_login.sh ]; then
+  source /opt/osd-scripts/cluster_login.sh
+elif [ -f "./cluster_login.sh" ]; then
+  source "./cluster_login.sh"
+fi
+
 # Automatically log failure with line number on any unhandled error
 trap 'log_step "SETUP_OSD" "FAILURE" "setup_osd.sh exited with error on line $LINENO. Check /var/log/osd-startup.log for details."' ERR
 
@@ -399,14 +407,32 @@ if command -v oc &>/dev/null && ! oc whoami &>/dev/null; then
     fi
 
     echo -e "${BLUE}2. Creating htpasswd IDP 'admin-idp' for user '${CLUSTER_ADMIN_USER}'...${NC}"
+    # The password goes to OCM in a private temporary file, not on a command line (see cluster_login.sh).
     # Keep the command output (with the password masked) so a rejection is visible in the log.
-    if IDP_OUTPUT="$(ocm create idp \
-      --cluster="${CLUSTER_ID}" \
-      --type=htpasswd \
-      --name=admin-idp \
-      --username="${CLUSTER_ADMIN_USER}" \
-      --password="${CLUSTER_ADMIN_PASS}" 2>&1)"; then
+    if IDP_OUTPUT="$(create_htpasswd_idp "${CLUSTER_ID}" admin-idp "${CLUSTER_ADMIN_USER}" "${CLUSTER_ADMIN_PASS}")"; then
       echo "ocm create idp: ok"
+    elif ! echo "$IDP_OUTPUT" | grep -qi "already exists" \
+         && echo "$IDP_OUTPUT" | grep -qi -E "unknown flag|unknown command|no such file|could not build|invalid body|json"; then
+      # The request itself was not understood (not a real rejection by the cluster): use the older
+      # command once, which puts the password on its command line, and say so in the log.
+      log_step "CLUSTER_ADMIN_IDP" "WARNING" "Creating the identity provider through the OCM API failed (${IDP_OUTPUT//${CLUSTER_ADMIN_PASS}/<hidden>}); using 'ocm create idp', which puts the password on a command line."
+      if IDP_OUTPUT="$(ocm create idp \
+        --cluster="${CLUSTER_ID}" \
+        --type=htpasswd \
+        --name=admin-idp \
+        --username="${CLUSTER_ADMIN_USER}" \
+        --password="${CLUSTER_ADMIN_PASS}" 2>&1)"; then
+        echo "ocm create idp: ok"
+      else
+        IDP_OUTPUT="${IDP_OUTPUT//${CLUSTER_ADMIN_PASS}/<hidden>}"
+        echo "ocm create idp: ${IDP_OUTPUT}"
+        if echo "$IDP_OUTPUT" | grep -qi "already exists"; then
+          echo -e "${YELLOW}IDP 'admin-idp' already exists, continuing.${NC}"
+        else
+          log_step "CLUSTER_ADMIN_IDP" "FAILURE" "ocm create idp failed: ${IDP_OUTPUT}"
+          exit 1
+        fi
+      fi
     else
       IDP_OUTPUT="${IDP_OUTPUT//${CLUSTER_ADMIN_PASS}/<hidden>}"
       echo "ocm create idp: ${IDP_OUTPUT}"
@@ -440,7 +466,7 @@ if command -v oc &>/dev/null && ! oc whoami &>/dev/null; then
     # The OAuth pods restart after the IDP is added, so allow up to 15 minutes.
     LOGIN_ERROR=""
     for attempt in {1..60}; do
-      if LOGIN_ERROR="$(oc login -u "${CLUSTER_ADMIN_USER}" -p "${CLUSTER_ADMIN_PASS}" "${API_URL}" --insecure-skip-tls-verify=true 2>&1)"; then
+      if LOGIN_ERROR="$(oc_login_with_password "${API_URL}" "${CLUSTER_ADMIN_USER}" "${CLUSTER_ADMIN_PASS}")"; then
         echo -e "${GREEN}Successfully logged into OSD cluster as '${CLUSTER_ADMIN_USER}'!${NC}"
         LOGIN_SUCCESS=true
         break

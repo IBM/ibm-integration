@@ -10,6 +10,11 @@ else
   log_step() { echo "[$2] $1: $3"; }
 fi
 
+# shellcheck source=/dev/null
+if [ -f /opt/osd-scripts/cluster_login.sh ]; then
+  source /opt/osd-scripts/cluster_login.sh
+fi
+
 # ── wait_for_osd_cluster ───────────────────────────────────────────────────────
 # Polls OCM until cluster state = "ready"
 # Usage: wait_for_osd_cluster CLUSTER_NAME [TIMEOUT_MINUTES]
@@ -126,7 +131,7 @@ wait_for_node_readiness() {
         USER="osdadmin"
         API_URL=$(ocm describe cluster "${CLUSTER_NAME_VAL}" --json 2>/dev/null | jq -r '.api.url // empty' 2>/dev/null || true)
         if [ -n "$PASS" ] && [ -n "$API_URL" ]; then
-          oc login -u "${USER}" -p "${PASS}" "${API_URL}" --insecure-skip-tls-verify=true &>/dev/null || true
+          oc_login_with_password "${API_URL}" "${USER}" "${PASS}" &>/dev/null || true
         fi
       fi
     fi
