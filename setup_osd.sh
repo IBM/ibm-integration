@@ -1,73 +1,50 @@
 #!/bin/bash
 set -e
 
-# Ensure HOME and XDG_CONFIG_HOME are exported for non-interactive execution
 export HOME="${HOME:-/root}"
 export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-${HOME}/.config}"
 export PATH="${HOME}/.local/bin:/usr/local/bin:${PATH}"
 mkdir -p "${HOME}" "${XDG_CONFIG_HOME}"
 
-# Automatically tee all stdout and stderr to /var/log/osd-startup.log so Ops Agent streams everything to Cloud Logging
 OSD_LOG="/var/log/osd-startup.log"
 touch "$OSD_LOG" 2>/dev/null || true
 chmod 666 "$OSD_LOG" 2>/dev/null || true
 exec > >(tee -a "$OSD_LOG") 2>&1
 
-# Setup OSD Cluster Master Script
-# This script automates OCM installation, authentication, WIF configuration, and Private Cluster creation.
-# All configuration values (project, region, cluster name, etc.) are read from GCE instance metadata,
-# which is populated by Terraform from terraform.tfvars — no hardcoded values in this script.
-
-# ==========================================
-# Load shared Cloud Logging helper
-# ==========================================
-# shellcheck source=/dev/null
 if [ -f /opt/osd-scripts/log_helper.sh ]; then
   source /opt/osd-scripts/log_helper.sh
 else
-  # Fallback: plain echo if helper not yet available
   log_step() { echo "[$2] $1: $3"; }
 fi
 
-# shellcheck source=/dev/null
 if [ -f /opt/osd-scripts/validate_preflight.sh ]; then
   source /opt/osd-scripts/validate_preflight.sh
 elif [ -f "./validate_preflight.sh" ]; then
   source "./validate_preflight.sh"
 fi
 
-# shellcheck source=/dev/null
 if [ -f /opt/osd-scripts/wait_for.sh ]; then
   source /opt/osd-scripts/wait_for.sh
 elif [ -f "./wait_for.sh" ]; then
   source "./wait_for.sh"
 fi
 
-# Sign-in and identity-provider helpers that keep the admin password off command lines.
-# shellcheck source=/dev/null
 if [ -f /opt/osd-scripts/cluster_login.sh ]; then
   source /opt/osd-scripts/cluster_login.sh
 elif [ -f "./cluster_login.sh" ]; then
   source "./cluster_login.sh"
 fi
 
-# Automatically log failure with line number on any unhandled error
 trap 'log_step "SETUP_OSD" "FAILURE" "setup_osd.sh exited with error on line $LINENO. Check /var/log/osd-startup.log for details."' ERR
 
-# Color definitions
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[0;33m'
 BLUE='\033[0;34m'
-NC='\033[0m' # No Color
+NC='\033[0m'
 
 echo -e "${BLUE}=== OSD Private Cluster Deployment Script ===${NC}"
 
-# ==========================================
-# Helper: Read a value from GCE instance metadata
-# Usage: get_metadata <key> [<fallback>]
-# Falls back to <fallback> if the metadata key is not set or unreachable.
-# ==========================================
 METADATA_BASE="http://metadata.google.internal/computeMetadata/v1/instance/attributes"
 get_metadata() {
   local key="$1"
@@ -81,10 +58,6 @@ get_metadata() {
   fi
 }
 
-# ==========================================
-# Load configuration from GCE instance metadata
-# All values are set by Terraform from terraform.tfvars — edit that file, not this script.
-# ==========================================
 echo -e "${BLUE}Loading configuration from instance metadata...${NC}"
 
 PROJECT_ID=$(get_metadata "osd-project-id")
@@ -95,9 +68,6 @@ WIF_NAME=$(get_metadata "osd-wif-name" "osd-wif")
 OCP_VERSION=$(get_metadata "osd-ocp-version" "4.22.18")
 OCP_CHANNEL=$(get_metadata "osd-ocp-channel" "stable-4.22")
 CLUSTER_ACCESS=$(get_metadata "osd-cluster-access" "private")
-# Cluster size, no autoscaling (agreed with IBM): 3 control plane (master) and 2 infra nodes, plus
-# the number of workers chosen in the form (default 3). On a single-zone OSD cluster Red Hat always
-# creates the 3 control plane and 2 infra nodes itself; the worker count is the only one passed to OCM.
 COMPUTE_NODES=$(get_metadata "osd-compute-nodes" "3")
 MACHINE_CIDR=$(get_metadata "osd-machine-cidr" "10.0.0.0/16")
 SERVICE_CIDR=$(get_metadata "osd-service-cidr" "172.30.0.0/16")
@@ -105,9 +75,6 @@ POD_CIDR=$(get_metadata "osd-pod-cidr" "10.128.0.0/14")
 HOST_PREFIX=$(get_metadata "osd-host-prefix" "23")
 WORKER_COMPUTE_MACHINE_TYPE=$(get_metadata "osd-worker-compute-machine-type" "custom-16-65536")
 
-# Subnet names are injected directly by Terraform via instance metadata.
-# For a new VPC they follow the <vpc>-master/worker/psc convention.
-# For an existing VPC they are the actual subnet names the user selected in the UI.
 MASTER_SUBNET=$(get_metadata "osd-master-subnet" "${VPC_NAME}-master")
 WORKER_SUBNET=$(get_metadata "osd-worker-subnet" "${VPC_NAME}-worker")
 PSC_SUBNET=$(get_metadata "osd-psc-subnet" "${VPC_NAME}-psc")
@@ -128,14 +95,6 @@ echo -e "  Pod CIDR:     ${POD_CIDR}"
 echo -e "  Host Prefix:  /${HOST_PREFIX}"
 echo -e "  Worker Type:  ${WORKER_COMPUTE_MACHINE_TYPE}"
 
-# ==========================================
-# Build the arguments for `ocm create cluster`
-# The cluster is always single zone (--multi-az=false). The checks mirror the Terraform ones so a
-# manual run of this script is validated too.
-# ==========================================
-# OCM lists versions per channel group: stable versions are plain (4.22.18), the others
-# carry the group as a suffix (4.22.18-fast). Derive the group from the channel name.
-# Only --channel is passed to OCM: it rejects --channel together with --channel-group.
 CHANNEL_GROUP="${OCP_CHANNEL%%-*}"
 case "$CHANNEL_GROUP" in
   stable|fast|eus) ;;
@@ -156,25 +115,18 @@ case "$CLUSTER_ACCESS" in
     exit 1 ;;
 esac
 
-# Worker nodes: the chosen count, no autoscaling. Red Hat requires at least 2 workers on a
-# single-zone cluster and documents a ceiling of 249. Keep these bounds in step with variables.tf
-# and metadata.display.yaml. The pattern allows a whole number only (no sign, decimals or leading zeros).
 if ! [[ "$COMPUTE_NODES" =~ ^[1-9][0-9]{0,2}$ ]] || (( COMPUTE_NODES < 2 || COMPUTE_NODES > 249 )); then
   log_step "OSD_CREATE" "FAILURE" "Worker node count '${COMPUTE_NODES}' is not a whole number from 2 to 249."
   exit 1
 fi
 SCALING_ARGS=(--enable-autoscaling=false --compute-nodes="$COMPUTE_NODES")
 
-# ==========================================
-# 1. Prerequisite Checks
-# ==========================================
 OS="$(uname -s)"
 if [ "$OS" != "Darwin" ] && [ "$OS" != "Linux" ]; then
     echo -e "${RED}Error: This script is only supported on macOS and Linux.${NC}"
     exit 1
 fi
 
-# Determine installation directory (preferring global writable paths)
 INSTALL_DIR=""
 NEEDS_PATH_UPDATE=false
 
@@ -192,9 +144,6 @@ else
     fi
 fi
 
-# ==========================================
-# 2. OCM CLI Installation
-# ==========================================
 if command -v ocm &> /dev/null; then
     echo -e "${GREEN}ocm CLI is already installed: $(ocm version)${NC}"
 else
@@ -213,11 +162,6 @@ else
     echo -e "${GREEN}ocm CLI successfully installed to $INSTALL_DIR/ocm.${NC}"
 fi
 
-# ==========================================
-# 3. OCM Authentication
-# The offline token is the only value that cannot be stored — it must be entered at runtime.
-# Retrieve it from: https://console.redhat.com/openshift/token
-# ==========================================
 echo -e "${BLUE}Checking OCM login status...${NC}"
 if ocm whoami &> /dev/null; then
     echo -e "${GREEN}Successfully authenticated with OCM.${NC}"
@@ -228,10 +172,8 @@ else
     elif [ -n "${REDHAT_OCM_TOKEN:-}" ]; then
         ocm login --token="${REDHAT_OCM_TOKEN}"
     elif [ "$OS" = "Darwin" ]; then
-        # Local macOS: browser-based login
         ocm login --use-auth-code
     else
-        # Headless without env vars — give a clear actionable error
         echo -e "${RED}Error: Not authenticated with OCM and Service Account credentials (OCM_CLIENT_ID / OCM_CLIENT_SECRET) are not set.${NC}"
         echo -e "${YELLOW}Options:${NC}"
         echo -e "  1. Set Service Account env vars: export OCM_CLIENT_ID=<id> export OCM_CLIENT_SECRET=<secret>"
@@ -242,14 +184,10 @@ else
 fi
 log_step "OCM_AUTH" "SUCCESS" "Authenticated to Red Hat OCM successfully"
 
-# Run preflight validation checks
 if command -v validate_preflight &>/dev/null; then
   validate_preflight
 fi
 
-# ==========================================
-# 4. WIF Config Creation & IAM Role Synchronization
-# ==========================================
 echo -e "${BLUE}Creating & synchronizing Workload Identity Federation (WIF) configuration: ${WIF_NAME}...${NC}"
 log_step "WIF_CREATE" "PROGRESS" "Creating/Updating WIF configuration: ${WIF_NAME} in project ${PROJECT_ID}"
 
@@ -257,19 +195,14 @@ ocm gcp create wif-config --name "$WIF_NAME" \
   --project "$PROJECT_ID" \
   --federated-project "$PROJECT_ID" &>/dev/null || true
 
-# Explicitly run update wif-config to bind resource-specific service account roles (iam.serviceAccountUser, iam.serviceAccountTokenCreator)
 ocm gcp update wif-config "$WIF_NAME" &>/dev/null || true
 
-# Allow GCP IAM policy changes 15 seconds for eventual consistency propagation
 echo -e "${BLUE}Waiting 15 seconds for GCP IAM policy propagation...${NC}"
 sleep 15
 
 log_step "WIF_CREATE" "SUCCESS" "WIF configuration ${WIF_NAME} created, synchronized, and verified"
 echo -e "${GREEN}WIF configuration ${WIF_NAME} ready.${NC}"
 
-# ==========================================
-# 5. Create OSD Cluster (private or public, per osd-cluster-access)
-# ==========================================
 echo -e "${BLUE}Initiating creation of ${CLUSTER_ACCESS} OpenShift Dedicated Cluster: ${CLUSTER_NAME}...${NC}"
 
 EXISTING_STATE=$(ocm get /api/clusters_mgmt/v1/clusters --parameter search="name='${CLUSTER_NAME}'" 2>/dev/null \
@@ -280,8 +213,6 @@ if [ "$EXISTING_STATE" == "ready" ] || [ "$EXISTING_STATE" == "installing" ]; th
   log_step "OSD_CREATE" "SUCCESS" "Cluster '${CLUSTER_NAME}' already exists (state: ${EXISTING_STATE}). Skipping creation."
 else
   log_step "OSD_CREATE" "PROGRESS" "Submitting OSD cluster creation: ${CLUSTER_NAME} in region ${REGION}"
-
-
 
   SUBMIT_SUCCESS=false
   for create_attempt in {1..3}; do
@@ -323,13 +254,11 @@ else
   echo -e "${GREEN}Cluster creation command submitted successfully!${NC}"
 fi
 
-# AWS CFT-style Waiter Gate 1: Wait for OSD Cluster to become Ready in OCM
 if command -v wait_for_osd_cluster &>/dev/null; then
   echo -e "${BLUE}Waiting for cluster ${CLUSTER_NAME} to become ready in OCM...${NC}"
   wait_for_osd_cluster "${CLUSTER_NAME}" 60
 fi
 
-# Attempt automatic IDP creation, user assignment, oc login, and secret storage
 if command -v oc &>/dev/null && ! oc whoami &>/dev/null; then
   echo -e "${BLUE}Configuring cluster admin IDP and performing automatic oc login...${NC}"
   CLUSTER_ID=$(ocm describe cluster "${CLUSTER_NAME}" --json 2>/dev/null | jq -r '.id // empty' || true)
@@ -342,9 +271,6 @@ if command -v oc &>/dev/null && ! oc whoami &>/dev/null; then
   fi
   if [ -n "$CLUSTER_ID" ] && [ -n "$API_URL" ]; then
     CLUSTER_ADMIN_USER="osdadmin"
-    # OCM rejects an htpasswd password unless it has at least 14 characters, an uppercase
-    # letter and a number or symbol. A plain random pick of 16 letters/digits has no digit
-    # about 1 time in 17, so keep generating until all three character classes are present.
     generate_admin_password() {
       local candidate i
       for i in $(seq 1 50); do
@@ -367,13 +293,8 @@ if command -v oc &>/dev/null && ! oc whoami &>/dev/null; then
     ADMIN_USER_SECRET_NAME=$(get_metadata "osd-cluster-admin-username-secret-name" "${VPC_NAME}-osd-cluster-admin-username")
     ADMIN_PASS_SECRET_NAME=$(get_metadata "osd-cluster-admin-password-secret-name" "${VPC_NAME}-osd-cluster-admin-password")
 
-    # Store the credentials in Secret Manager BEFORE the IDP is created. A failed write stops the
-    # run here, while nothing in the cluster uses the password yet, instead of leaving a cluster
-    # admin whose password was never saved. Errors are reported, not hidden.
-    # store_admin_secret <secret-name> <value>: prints gcloud's error and returns 1 on failure.
     store_admin_secret() {
       local name="$1" value="$2" out
-      # Terraform creates both secrets; create one only if it is missing (manual runs).
       if ! gcloud secrets describe "$name" --project="${PROJECT_ID}" &>/dev/null; then
         if ! out="$(gcloud secrets create "$name" --replication-policy=automatic --project="${PROJECT_ID}" 2>&1)" \
            && ! echo "$out" | grep -qi "already exists"; then
@@ -407,14 +328,10 @@ if command -v oc &>/dev/null && ! oc whoami &>/dev/null; then
     fi
 
     echo -e "${BLUE}2. Creating htpasswd IDP 'admin-idp' for user '${CLUSTER_ADMIN_USER}'...${NC}"
-    # The password goes to OCM in a private temporary file, not on a command line (see cluster_login.sh).
-    # Keep the command output (with the password masked) so a rejection is visible in the log.
     if IDP_OUTPUT="$(create_htpasswd_idp "${CLUSTER_ID}" admin-idp "${CLUSTER_ADMIN_USER}" "${CLUSTER_ADMIN_PASS}")"; then
       echo "ocm create idp: ok"
     elif ! echo "$IDP_OUTPUT" | grep -qi "already exists" \
          && echo "$IDP_OUTPUT" | grep -qi -E "unknown flag|unknown command|no such file|could not build|invalid body|json"; then
-      # The request itself was not understood (not a real rejection by the cluster): use the older
-      # command once, which puts the password on its command line, and say so in the log.
       log_step "CLUSTER_ADMIN_IDP" "WARNING" "Creating the identity provider through the OCM API failed (${IDP_OUTPUT//${CLUSTER_ADMIN_PASS}/<hidden>}); using 'ocm create idp', which puts the password on a command line."
       if IDP_OUTPUT="$(ocm create idp \
         --cluster="${CLUSTER_ID}" \
@@ -463,7 +380,6 @@ if command -v oc &>/dev/null && ! oc whoami &>/dev/null; then
     oc logout 2>/dev/null || true
     
     LOGIN_SUCCESS=false
-    # The OAuth pods restart after the IDP is added, so allow up to 15 minutes.
     LOGIN_ERROR=""
     for attempt in {1..60}; do
       if LOGIN_ERROR="$(oc_login_with_password "${API_URL}" "${CLUSTER_ADMIN_USER}" "${CLUSTER_ADMIN_PASS}")"; then
@@ -477,7 +393,6 @@ if command -v oc &>/dev/null && ! oc whoami &>/dev/null; then
 
     if [ "$LOGIN_SUCCESS" = false ]; then
       LOGIN_ERROR="${LOGIN_ERROR//${CLUSTER_ADMIN_PASS}/<hidden>}"
-      # Every later step needs cluster access, so stop here instead of failing later with a misleading error.
       log_step "CLUSTER_ADMIN_LOGIN" "FAILURE" \
         "oc login as '${CLUSTER_ADMIN_USER}' did not succeed within 15 minutes. Last error: $(echo "$LOGIN_ERROR" | tail -1). Credentials are in Secret Manager (${ADMIN_PASS_SECRET_NAME})."
       exit 1
@@ -485,7 +400,6 @@ if command -v oc &>/dev/null && ! oc whoami &>/dev/null; then
   fi
 fi
 
-# AWS CFT-style Waiter Gate 2: Wait for all nodes (master + worker) to be Ready
 if command -v wait_for_node_readiness &>/dev/null; then
   echo -e "${BLUE}Waiting for all cluster nodes to be Ready...${NC}"
   wait_for_node_readiness 20

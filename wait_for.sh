@@ -1,27 +1,19 @@
 #!/bin/bash
-# wait_for.sh
-# Shared polling waiter functions for IBM OSD deployment on GCP.
-# Sourced by setup_osd.sh and deploy_grafana.sh — do not execute directly.
 
-# shellcheck source=/dev/null
 if [ -f /opt/osd-scripts/log_helper.sh ]; then
   source /opt/osd-scripts/log_helper.sh
 else
   log_step() { echo "[$2] $1: $3"; }
 fi
 
-# shellcheck source=/dev/null
 if [ -f /opt/osd-scripts/cluster_login.sh ]; then
   source /opt/osd-scripts/cluster_login.sh
 fi
 
-# ── wait_for_osd_cluster ───────────────────────────────────────────────────────
-# Polls OCM until cluster state = "ready"
-# Usage: wait_for_osd_cluster CLUSTER_NAME [TIMEOUT_MINUTES]
 wait_for_osd_cluster() {
   local CLUSTER="$1"
-  local TIMEOUT="${2:-60}"            # default 60 minutes (OSD takes ~40 min)
-  local INTERVAL=60                   # poll every 60 seconds
+  local TIMEOUT="${2:-60}"
+  local INTERVAL=60
   local MAX=$(( TIMEOUT * 60 / INTERVAL ))
   local count=0
 
@@ -66,9 +58,6 @@ wait_for_osd_cluster() {
   done
 }
 
-# ── wait_for_cluster_operators ────────────────────────────────────────────────
-# Polls oc until NO cluster operator is degraded or progressing.
-# Usage: wait_for_cluster_operators [TIMEOUT_MINUTES]
 wait_for_cluster_operators() {
   local TIMEOUT="${1:-30}"
   local INTERVAL=60
@@ -102,9 +91,6 @@ wait_for_cluster_operators() {
   done
 }
 
-# ── 2stcc9edrajlri5a3tdgqo9l8gi20u78 ───────────────────────────────────────────────────
-# Polls oc until all nodes are Ready (worker + master).
-# Usage: wait_for_node_readiness [TIMEOUT_MINUTES]
 wait_for_node_readiness() {
   local TIMEOUT="${1:-20}"
   local INTERVAL=30
@@ -116,7 +102,6 @@ wait_for_node_readiness() {
 
   while true; do
     if ! oc whoami &>/dev/null; then
-      # Attempt auto login using secrets in Secret Manager if present
       local METADATA_BASE="http://metadata.google.internal/computeMetadata/v1/instance/attributes"
       local ADMIN_PASS_SECRET
       ADMIN_PASS_SECRET=$(curl -sf -H "Metadata-Flavor: Google" "${METADATA_BASE}/osd-cluster-admin-password-secret-name" 2>/dev/null || echo "")
@@ -166,9 +151,6 @@ wait_for_node_readiness() {
   done
 }
 
-# ── wait_for_deployment ───────────────────────────────────────────────────────
-# Polls oc rollout status until a deployment is Available.
-# Usage: wait_for_deployment NAMESPACE DEPLOYMENT [TIMEOUT_MINUTES]
 wait_for_deployment() {
   local NS="$1"
   local DEPLOY="$2"
@@ -188,9 +170,6 @@ wait_for_deployment() {
   fi
 }
 
-# ── wait_for_route ────────────────────────────────────────────────────────────
-# Polls until an OSD Route returns HTTP 200/301/302.
-# Usage: wait_for_route NAMESPACE ROUTE_NAME [TIMEOUT_MINUTES]
 wait_for_route() {
   local NS="$1"
   local ROUTE_NAME="$2"

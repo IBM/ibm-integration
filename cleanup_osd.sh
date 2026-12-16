@@ -1,13 +1,11 @@
 #!/bin/bash
 set -e
 
-# Ensure HOME and XDG_CONFIG_HOME are exported for non-interactive execution
 export HOME="${HOME:-/root}"
 export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-${HOME}/.config}"
 export PATH="${HOME}/.local/bin:/usr/local/bin:${PATH}"
 mkdir -p "${HOME}" "${XDG_CONFIG_HOME}"
 
-# Automatically tee all stdout and stderr to /var/log/osd-startup.log so Cloud Logging captures cleanup
 OSD_LOG="/var/log/osd-startup.log"
 touch "$OSD_LOG" 2>/dev/null || true
 chmod 666 "$OSD_LOG" 2>/dev/null || true
@@ -15,8 +13,6 @@ exec > >(tee -a "$OSD_LOG") 2>&1
 
 echo "=== IBM OSD Cluster Teardown / Cleanup Script ==="
 
-# Load shared Cloud Logging helper
-# shellcheck source=/dev/null
 if [ -f /opt/osd-scripts/log_helper.sh ]; then
   source /opt/osd-scripts/log_helper.sh
 else
@@ -25,7 +21,6 @@ fi
 
 trap 'log_step "CLEANUP_OSD" "FAILURE" "cleanup_osd.sh exited with error on line $LINENO."' ERR
 
-# Metadata URL
 METADATA_BASE="http://metadata.google.internal/computeMetadata/v1/instance/attributes"
 get_metadata() {
   local key="$1"
@@ -39,11 +34,7 @@ WIF_NAME=$(get_metadata "osd-wif-name" "osd-wif")
 OCM_CLIENT_ID_SECRET_NAME=$(get_metadata "osd-ocm-client-id-secret-name" "")
 OCM_CLIENT_SECRET_SECRET_NAME=$(get_metadata "osd-ocm-client-secret-secret-name" "")
 
-# gcloud is a snap on this image and fails instantly while the VM is shutting down
-# ("cannot create transient scope ... TransactionIsDestructive"), so secrets are read over
-# the Secret Manager REST API with the VM's metadata-server token. gcloud is only a fallback.
 fetch_secret() {
-  # The metadata value is the full resource name projects/<project>/secrets/<id>; a bare ID means this VM's project.
   local ref="$1" project secret token val=""
   if [[ "$ref" =~ ^projects/([^/]+)/secrets/([^/]+)$ ]]; then
     project="${BASH_REMATCH[1]}"
@@ -68,13 +59,11 @@ fetch_secret() {
   printf '%s' "$val"
 }
 
-# Progress lines also go to the serial console, which outlives the VM, with the seconds used so far.
 console_note() { echo "CLEANUP_OSD +${SECONDS}s $*" > /dev/console 2>&1 || true; }
 console_note "started for cluster '${CLUSTER_NAME}'"
 
 log_step "CLEANUP_OSD" "PROGRESS" "Initiating automated cleanup for OSD cluster '$CLUSTER_NAME'..."
 
-# 1. Fetch OCM Service Account credentials from Secret Manager or Environment
 OCM_CLIENT_ID="${OCM_CLIENT_ID:-}"
 OCM_CLIENT_SECRET="${OCM_CLIENT_SECRET:-}"
 
@@ -89,7 +78,6 @@ fi
 
 console_note "OCM credentials fetched: id=$([ -n "$OCM_CLIENT_ID" ] && echo yes || echo NO) secret=$([ -n "$OCM_CLIENT_SECRET" ] && echo yes || echo NO)"
 
-# 2. Authenticate with OCM (Service Account credentials only)
 if [ -z "$OCM_CLIENT_ID" ] || [ -z "$OCM_CLIENT_SECRET" ]; then
   log_step "CLEANUP_OSD" "FAILURE" "OCM Service Account credentials not found in Secret Manager (${OCM_CLIENT_ID_SECRET_NAME}, ${OCM_CLIENT_SECRET_SECRET_NAME}). Cannot delete the cluster."
   exit 1
@@ -102,8 +90,6 @@ fi
 log_step "CLEANUP_OSD" "PROGRESS" "Authenticated with Red Hat OCM."
 console_note "authenticated with OCM"
 
-# 3. Look up the cluster. Distinguishes "OCM call failed" from "no such cluster",
-#    so an API error is never mistaken for "nothing to delete".
 CLUSTER_ID=""
 CLUSTER_STATE=""
 find_cluster() {
@@ -140,8 +126,6 @@ else
   console_note "cluster delete request accepted"
 fi
 
-# 4. Delete the WIF config. Reached only when the cluster is gone or its deletion
-#    was accepted, so a live cluster's WIF config is never touched.
 WIF_FAILED=false
 if ! WIF_OUT=$(ocm get /api/clusters_mgmt/v1/gcp/wif_configs 2>&1) || ! echo "$WIF_OUT" | jq -e '.items' >/dev/null 2>&1; then
   log_step "CLEANUP_OSD" "WARNING" "Could not list WIF configs from OCM. Delete '${WIF_NAME}' manually later: ocm get /api/clusters_mgmt/v1/gcp/wif_configs, then ocm gcp delete wif-config <id>"

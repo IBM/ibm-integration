@@ -4,11 +4,8 @@
 
   vars:
     ansible_python_interpreter: "/usr/bin/python3"
-    # The IBM entitlement key is read from the environment so it never appears in a file or on a
-    # command line. It can still be passed as an extra-var.
     entitlementKey: "{{ lookup('env', 'CP4I_ENTITLEMENT_KEY') }}"
     log_level: "info"
-    # version and license are set by deploy_cp4i.sh from version-files/versions.json (single source).
     cloud_pak:
       license_accepted: false
     operator:
@@ -21,13 +18,9 @@
     asset_repository:
       enabled: true
       name: "automation-assets"
-      # Which of the operator's example Automation assets definitions to use (single replica, block storage).
       example_name: "fixed-single"
       storage_class: ""
-      # Leave empty to use cloud_pak.license. Set only if the operator rejects that ID.
       license: ""
-    # Platform UI wait: 45 x 60 s = 45 minutes. It took about 4 minutes once its prerequisites
-    # were in place; IBM's own status message says its Keycloak link can take up to 15 minutes.
     instance_default:
       retries: 45
       retry_delay: 60
@@ -73,7 +66,6 @@
           - "instance.namespace: {{ instance.namespace }}"
           - "cluster.api_server: {{ cluster.api_server }}"
           - "cluster.username: {{ cluster.username }}"
-    #     - "cluster.password: {{ cluster.password }}"
 
     - name: Check if already logged into cluster
       ansible.builtin.shell: |
@@ -94,7 +86,6 @@
         path: ./templates
         state: directory
       
-    # Following is required as some implementations download templates and playbooks to a single directory
     - name: Copy templates to template directory
       ansible.builtin.copy:
         src: "{{ item }}"
@@ -107,10 +98,6 @@
         file: "./version-files/specs-{{ cloud_pak.version }}.json"
         name: cloud_pak_inventory
 
-    # A new OSD cluster restarts its control plane nodes one at a time after it is created. This
-    # waits until every cluster operator has been healthy for 1 minute, for at most 15 minutes, and
-    # then carries on either way. The steps that follow retry, so a short API drop during a late
-    # node restart does not fail the deployment.
     - name: Wait for cluster to be available
       ansible.builtin.shell: |
         {{ directories.bin_dir }}/oc adm wait-for-stable-cluster --minimum-stable-period=1m --timeout=15m
@@ -154,10 +141,6 @@
         exit 0
       when: not instanceNamespaceExists
 
-    # With the operators installed for all namespaces, the Platform UI needs this namespace to exist
-    # for its Keycloak and Postgres services. Nothing creates it automatically; without it the
-    # Platform UI stays "Blocked" (KeycloakBlocked). The name is the operators' default
-    # (servicesNamespace in the ibm-integration-services-config ConfigMap).
     - name: Create the namespace for the shared Keycloak and Postgres services
       ansible.builtin.shell: |
         {{ directories.bin_dir }}/oc get ns {{ services_namespace }} > /dev/null 2>&1 || {{ directories.bin_dir }}/oc create ns {{ services_namespace }}
@@ -184,8 +167,6 @@
         - (entitlementKey is not defined) or (entitlementKey == "")
         - not secretExists
 
-    # The key is handed to the shell through the environment and written only to a private
-    # temporary file, so it does not show up in the process list or in the Ansible log.
     - name: Create the entitlement key secret
       ansible.builtin.shell: |
         set -euo pipefail
@@ -204,7 +185,6 @@
         - entitlementKey is defined
         - entitlementKey != ""
       register: result
-      # Keeps the key out of the Ansible output at any verbosity and in failure output.
       no_log: true
 
     - name: Update cluster global pull secret with entitlement key
@@ -228,7 +208,6 @@
       when:
         - entitlementKey is defined
         - entitlementKey != ""
-      # Keeps the key out of the Ansible output at any verbosity and in failure output.
       no_log: true
 
     - name: Create catalog source definitions
@@ -251,8 +230,6 @@
         file: ./create-pn-instance.yaml
       when: cloud_pak.license_accepted | bool
 
-    # Automation assets is optional for the rest of the installation. If it does not become ready,
-    # the deployment still finishes; the problem is recorded and reported as a warning.
     - name: Create the Automation assets instance
       when:
         - cloud_pak.license_accepted | bool

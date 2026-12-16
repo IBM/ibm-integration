@@ -54,10 +54,4 @@
     mode: '0755'
   become: true
 
-# - name: Create a symbolic link for kubectl
-#   ansible.builtin.file:
-#     src: "{{ directories.bin_dir }}/oc"
-#     dest: "{{ directories.bin_dir }}/kubectl"
-#     state: link
-#   become: true
         

@@ -1,6 +1,4 @@
 ---
-# Creates an Automation assets (AssetRepository) instance.
-# Single replica on block (RWO) storage, as documented by IBM for non-HA deployments.
 
 - name: Use the storage class from the spec file or extra-vars if one is set
   set_fact:
@@ -28,8 +26,6 @@
   debug:
     msg: "Automation assets storage class: {{ ar_storage_class }}"
 
-# The definition comes from IBM's example in the operator's ClusterServiceVersion (see
-# instance-from-csv.yaml). The example version, replicas and resources are used as IBM wrote them.
 - name: Create Automation assets instance definition from the operator's example
   ansible.builtin.include_tasks:
     file: ./instance-from-csv.yaml
@@ -49,7 +45,6 @@
   args:
     executable: /bin/bash
   register: result
-  # Retry: the cluster API can drop for a few seconds while control plane nodes restart.
   until: result.rc == 0
   retries: 8
   delay: 15
@@ -60,10 +55,6 @@
   when:
     - log_level == "debug"
 
-# A ready AssetRepository reports status.phase "Ready" and an EMPTY status.conditions list, so the
-# phase is what is checked here (seen on Automation assets 4.4.4). It became ready in about
-# 2 minutes on a healthy cluster. The limit only decides when the deployment stops waiting and
-# reports a warning; the operator keeps working on the instance after that.
 - name: Wait for Automation assets instance to be ready (up to 60 minutes)
   ansible.builtin.shell:
     cmd: "{{ directories.bin_dir }}/oc get AssetRepository -n {{ instance.namespace }} {{ asset_repository.name }} -o jsonpath='{.status.phase}'"

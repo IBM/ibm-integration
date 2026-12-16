@@ -1,5 +1,3 @@
-# Shell scripts must keep Unix (LF) line endings on every checkout: Linux cannot run a script
-# with Windows (CRLF) endings (it fails with exit status 126).
 *.sh text eol=lf
 *.yaml text eol=lf
 *.yml text eol=lf

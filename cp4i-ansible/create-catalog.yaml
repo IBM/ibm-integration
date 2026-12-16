@@ -15,7 +15,6 @@
   args:
     executable: /bin/bash
   register: result
-  # Retry: the cluster API can drop for a few seconds while control plane nodes restart.
   until: result.rc == 0
   retries: 8
   delay: 15
