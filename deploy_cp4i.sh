@@ -23,18 +23,46 @@ if [ "$(jq -r '[.versions | keys[] | select(test("^[0-9]+(\\.[0-9]+)(\\.[0-9]+)?
   log_step "CP4I_VERSION" "FAILURE" "Every version in versions.json must be 2 to 4 numbers separated by dots, for example 16.2.0 or 16.2.0.1 (no letters). Found: $(jq -r '.versions | keys | join(", ")' "${VERSIONS_FILE}")."
   exit 1
 fi
+CP4I_LICENSE_AGREEMENT="${CP4I_LICENSE_AGREEMENT:-}"
+if [ -n "${CP4I_LICENSE_AGREEMENT}" ] && [ "${CP4I_LICENSE_AGREEMENT}" != "accept" ]; then
+  log_step "CP4I_LICENSE" "FAILURE" "The IBM license agreement was not accepted (value: '${CP4I_LICENSE_AGREEMENT}'). CP4I is not installed."
+  exit 1
+fi
+
+SELECTED_LICENSE="${CP4I_LICENSE:-}"
+CP4I_VERSION="${CP4I_VERSION:-}"
+if [ -z "${CP4I_VERSION}" ] && [ -n "${SELECTED_LICENSE}" ]; then
+  CP4I_VERSION="$(jq -r --arg l "${SELECTED_LICENSE}" '[.versions | to_entries[] | select((.value.licenses // {}) | has($l)) | .key] | sort_by(split(".") | map(tonumber)) | last // empty' "${VERSIONS_FILE}")"
+  if [ -z "${CP4I_VERSION}" ]; then
+    log_step "CP4I_VERSION" "FAILURE" "License '${SELECTED_LICENSE}' is not listed for any version in versions.json. Listed licenses: $(jq -r '[.versions[] | (.licenses // {}) | keys[]] | unique | join(", ")' "${VERSIONS_FILE}")."
+    exit 1
+  fi
+fi
 CP4I_VERSION="${CP4I_VERSION:-$(jq -r '.versions | keys | sort_by(split(".") | map(tonumber)) | last // empty' "${VERSIONS_FILE}")}"
-CP4I_LICENSE="$(jq -r --arg v "${CP4I_VERSION}" '.versions[$v].license // empty' "${VERSIONS_FILE}")"
-if [ -z "${CP4I_VERSION}" ] || [ -z "${CP4I_LICENSE}" ]; then
+if [ -z "${CP4I_VERSION}" ] || [ "$(jq -r --arg v "${CP4I_VERSION}" '.versions | has($v)' "${VERSIONS_FILE}")" != "true" ]; then
   log_step "CP4I_VERSION" "FAILURE" "CP4I version '${CP4I_VERSION}' is not listed in versions.json. Listed versions: $(jq -r '.versions | keys | join(", ")' "${VERSIONS_FILE}")."
   exit 1
 fi
+if [ -n "${SELECTED_LICENSE}" ]; then
+  if [ "$(jq -r --arg v "${CP4I_VERSION}" --arg l "${SELECTED_LICENSE}" '(.versions[$v].licenses // {}) | has($l)' "${VERSIONS_FILE}")" != "true" ]; then
+    log_step "CP4I_VERSION" "FAILURE" "License '${SELECTED_LICENSE}' is not listed for CP4I ${CP4I_VERSION} in versions.json. Licenses for this version: $(jq -r --arg v "${CP4I_VERSION}" '(.versions[$v].licenses // {}) | keys | join(", ")' "${VERSIONS_FILE}")."
+    exit 1
+  fi
+  CP4I_LICENSE="${SELECTED_LICENSE}"
+else
+  CP4I_LICENSE="$(jq -r --arg v "${CP4I_VERSION}" '.versions[$v].license // empty' "${VERSIONS_FILE}")"
+fi
+if [ -z "${CP4I_LICENSE}" ]; then
+  log_step "CP4I_VERSION" "FAILURE" "No license is listed for CP4I ${CP4I_VERSION} in versions.json."
+  exit 1
+fi
+CP4I_OFFERING="$(jq -r --arg v "${CP4I_VERSION}" --arg l "${CP4I_LICENSE}" '.versions[$v].licenses[$l] // empty' "${VERSIONS_FILE}")"
 if [ ! -f "${VERSION_DIR}/specs-${CP4I_VERSION}.json" ]; then
   log_step "CP4I_VERSION" "FAILURE" "CP4I ${CP4I_VERSION} is listed in versions.json but ${VERSION_DIR}/specs-${CP4I_VERSION}.json does not exist."
   exit 1
 fi
 export CP4I_VERSION CP4I_LICENSE
-log_step "CP4I_VERSION" "SUCCESS" "Installing CP4I ${CP4I_VERSION} with license ${CP4I_LICENSE}"
+log_step "CP4I_VERSION" "SUCCESS" "Installing CP4I ${CP4I_VERSION} with license ${CP4I_LICENSE}${CP4I_OFFERING:+ (${CP4I_OFFERING})}"
 
 STATE_DIR="/var/lib/osd-deploy"
 AR_WARNING_FILE="/tmp/cp4i-automation-assets-warning"

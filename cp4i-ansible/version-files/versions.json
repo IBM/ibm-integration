@@ -1,7 +1,11 @@
 {
   "versions": {
     "16.2.0": {
-      "license": "L-VEMB-RABZSN"
+      "license": "L-VEMB-RABZSN",
+      "licenses": {
+        "L-VEMB-RABZSN": "IBM Cloud Pak Integration LTS 16.2.0",
+        "L-UHEB-WGGTYF": "IBM Cloud Pak Integration Reserve 16.2.0"
+      }
     }
   }
 }
