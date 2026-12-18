@@ -16,6 +16,7 @@ if [ -f /opt/osd-scripts/log_helper.sh ]; then
 else
   log_step() { echo "[$2] $1: $3"; }
 fi
+declare -F log_summary >/dev/null || log_summary() { :; }
 
 if [ -f /opt/osd-scripts/validate_preflight.sh ]; then
   source /opt/osd-scripts/validate_preflight.sh
@@ -211,10 +212,12 @@ EXISTING_STATE=$(ocm get /api/clusters_mgmt/v1/clusters --parameter search="name
 if [ "$EXISTING_STATE" == "ready" ] || [ "$EXISTING_STATE" == "installing" ]; then
   echo -e "${GREEN}Cluster '${CLUSTER_NAME}' already exists (state: ${EXISTING_STATE}). Skipping creation.${NC}"
   log_step "OSD_CREATE" "SUCCESS" "Cluster '${CLUSTER_NAME}' already exists (state: ${EXISTING_STATE}). Skipping creation."
+  log_summary 2 "Create command" "SUCCESS" "Cluster '${CLUSTER_NAME}' already exists (state: ${EXISTING_STATE}), so no new create command was sent."
 else
   log_step "OSD_CREATE" "PROGRESS" "Submitting OSD cluster creation: ${CLUSTER_NAME} in region ${REGION}"
 
   SUBMIT_SUCCESS=false
+  CREATE_OUTPUT_FILE="$(mktemp)"
   for create_attempt in {1..3}; do
     if ocm create cluster "$CLUSTER_NAME" \
       --provider=gcp \
@@ -236,7 +239,7 @@ else
       --machine-cidr "$MACHINE_CIDR" \
       --service-cidr "$SERVICE_CIDR" \
       --pod-cidr "$POD_CIDR" \
-      --host-prefix "$HOST_PREFIX"; then
+      --host-prefix "$HOST_PREFIX" > >(tee "$CREATE_OUTPUT_FILE") 2>&1; then
       SUBMIT_SUCCESS=true
       break
     fi
@@ -246,11 +249,17 @@ else
   done
 
   if [ "$SUBMIT_SUCCESS" = false ]; then
+    sleep 1
+    CREATE_ERROR="$(grep -v '^[[:space:]]*$' "$CREATE_OUTPUT_FILE" 2>/dev/null | tail -n 1 | cut -c1-400 || true)"
+    rm -f "$CREATE_OUTPUT_FILE"
     log_step "OSD_CREATE" "FAILURE" "Failed to submit cluster creation for ${CLUSTER_NAME} after 3 attempts."
+    log_summary 2 "Create command" "FAILURE" "Red Hat did not accept the create command for cluster '${CLUSTER_NAME}' after 3 attempts. Last message: ${CREATE_ERROR:-none}" "$(summary_full_log_url 2>/dev/null || true)"
     exit 1
   fi
+  rm -f "$CREATE_OUTPUT_FILE"
 
   log_step "OSD_CREATE" "SUCCESS" "OSD cluster creation submitted successfully. Cluster: ${CLUSTER_NAME}. Polling until cluster is ready (~40 minutes)..."
+  log_summary 2 "Create command" "SUCCESS" "The create command for cluster '${CLUSTER_NAME}' (${CLUSTER_ACCESS}, region ${REGION}) was accepted by Red Hat."
   echo -e "${GREEN}Cluster creation command submitted successfully!${NC}"
 fi
 
@@ -322,6 +331,7 @@ if command -v oc &>/dev/null && ! oc whoami &>/dev/null; then
         exit 1
       fi
       log_step "STORE_CLUSTER_SECRETS" "SUCCESS" "Stored OSD cluster admin credentials in Secret Manager (secrets: ${ADMIN_USER_SECRET_NAME}, ${ADMIN_PASS_SECRET_NAME})"
+      log_summary 2 "Admin credentials" "SUCCESS" "The OpenShift admin username and password are stored in Secret Manager secrets '${ADMIN_USER_SECRET_NAME}' and '${ADMIN_PASS_SECRET_NAME}'." "$(summary_secret_url "${ADMIN_PASS_SECRET_NAME}" 2>/dev/null || true)"
       echo -e "${GREEN}Credentials stored in Secret Manager: ${ADMIN_USER_SECRET_NAME} & ${ADMIN_PASS_SECRET_NAME}${NC}"
     else
       log_step "STORE_CLUSTER_SECRETS" "WARNING" "gcloud or the project ID is not available, so the cluster admin credentials were NOT stored in Secret Manager."
@@ -384,6 +394,7 @@ if command -v oc &>/dev/null && ! oc whoami &>/dev/null; then
     for attempt in {1..60}; do
       if LOGIN_ERROR="$(oc_login_with_password "${API_URL}" "${CLUSTER_ADMIN_USER}" "${CLUSTER_ADMIN_PASS}")"; then
         echo -e "${GREEN}Successfully logged into OSD cluster as '${CLUSTER_ADMIN_USER}'!${NC}"
+      log_summary 2 "Cluster login" "SUCCESS" "The deployment VM logged in to the cluster as '${CLUSTER_ADMIN_USER}'."
         LOGIN_SUCCESS=true
         break
       fi
@@ -395,6 +406,7 @@ if command -v oc &>/dev/null && ! oc whoami &>/dev/null; then
       LOGIN_ERROR="${LOGIN_ERROR//${CLUSTER_ADMIN_PASS}/<hidden>}"
       log_step "CLUSTER_ADMIN_LOGIN" "FAILURE" \
         "oc login as '${CLUSTER_ADMIN_USER}' did not succeed within 15 minutes. Last error: $(echo "$LOGIN_ERROR" | tail -1). Credentials are in Secret Manager (${ADMIN_PASS_SECRET_NAME})."
+      log_summary 2 "Cluster login" "FAILURE" "The deployment VM could not log in to the cluster as '${CLUSTER_ADMIN_USER}' within 15 minutes. Last error: $(echo "$LOGIN_ERROR" | tail -1 | cut -c1-300)" "$(summary_full_log_url 2>/dev/null || true)"
       exit 1
     fi
   fi

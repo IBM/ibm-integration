@@ -9,6 +9,7 @@ if [ -f /opt/osd-scripts/log_helper.sh ]; then
 else
   log_step() { echo "[$2] $1: $3"; }
 fi
+declare -F log_summary >/dev/null || log_summary() { :; }
 
 METADATA_ROOT="http://metadata.google.internal/computeMetadata/v1"
 get_metadata() {
@@ -93,6 +94,8 @@ unset PN_PASS
 
 if [ "${#MISSING[@]}" -gt 0 ]; then
   log_step "STORE_ACCESS_SECRETS" "WARNING" "Stored ${#STORED[@]} of 4 access details in Secret Manager. Not stored: $(IFS=';'; echo "${MISSING[*]}"). Run /opt/osd-scripts/store_access_secrets.sh again after fixing the cause."
+  log_summary 3 "Access details" "FAILURE" "Only ${#STORED[@]} of 4 access details were stored in Secret Manager. Not stored: $(IFS=';'; echo "${MISSING[*]}")." "$(summary_full_log_url 2>/dev/null || true)"
   exit 1
 fi
+log_summary 3 "Access details" "SUCCESS" "The OpenShift console URL, the Platform UI URL and the Platform UI admin username and password are stored in Secret Manager secrets: $(IFS=,; echo "${STORED[*]}" | sed 's/,/, /g')." "$(summary_secret_url "${PN_URL_SECRET}" 2>/dev/null || true)"
 log_step "STORE_ACCESS_SECRETS" "SUCCESS" "Stored the OpenShift console URL, the Platform UI URL and the Platform UI admin username and password in Secret Manager (secrets: $(IFS=,; echo "${STORED[*]}" | sed 's/,/, /g'))"

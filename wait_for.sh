@@ -6,9 +6,49 @@ else
   log_step() { echo "[$2] $1: $3"; }
 fi
 
+declare -F log_summary >/dev/null || log_summary() { :; }
+
 if [ -f /opt/osd-scripts/cluster_login.sh ]; then
   source /opt/osd-scripts/cluster_login.sh
 fi
+
+osd_cluster_id() {
+  ocm get /api/clusters_mgmt/v1/clusters --parameter search="name='$1'" 2>/dev/null \
+    | jq -r '[.items[]? | select(.state != "uninstalling")] | (.[0].id // empty)' 2>/dev/null || true
+}
+
+osd_redhat_console_url() {
+  local id
+  id="$(osd_cluster_id "$1")"
+  if [ -n "$id" ]; then
+    echo "https://console.redhat.com/openshift/details/${id}"
+  else
+    echo "https://console.redhat.com/openshift/cluster-list"
+  fi
+}
+
+osd_install_error_line() {
+  local id line
+  id="$(osd_cluster_id "$1")"
+  if [ -z "$id" ]; then
+    return 0
+  fi
+  line="$(ocm get "/api/clusters_mgmt/v1/clusters/${id}/logs/install" 2>/dev/null \
+    | jq -r '.content // empty' 2>/dev/null \
+    | grep -E 'level=(error|fatal)' | tail -n 1 | tr -d '\r' | cut -c1-400 || true)"
+  echo "$line"
+}
+
+summarize_osd_failure() {
+  local cluster="$1" reason="$2" detail
+  detail="$(osd_install_error_line "$cluster")"
+  if [ -n "$detail" ]; then
+    log_step "OSD_CLUSTER_WAIT" "FAILURE" "Last error in the Red Hat installer log for '$cluster': $detail"
+  else
+    detail="Red Hat reported no further detail"
+  fi
+  log_summary 2 "Cluster creation" "FAILURE" "Cluster '$cluster' was not created: ${reason}. Last installer error: ${detail}. If a private cluster fails with KubeAPIWaitFailed, check first that its PSC subnet is not used by another cluster." "$(osd_redhat_console_url "$cluster")"
+}
 
 wait_for_osd_cluster() {
   local CLUSTER="$1"
@@ -17,8 +57,14 @@ wait_for_osd_cluster() {
   local MAX=$(( TIMEOUT * 60 / INTERVAL ))
   local count=0
 
+  local PROGRESS_EVERY=$(( ${SUMMARY_PROGRESS_SECONDS:-300} / INTERVAL ))
+  if (( PROGRESS_EVERY < 1 )); then
+    PROGRESS_EVERY=1
+  fi
+
   log_step "OSD_CLUSTER_WAIT" "PROGRESS" \
     "Polling for cluster '$CLUSTER' to become ready (timeout: ${TIMEOUT}min, polling every ${INTERVAL}s)"
+  log_summary 2 "Cluster creation" "PROGRESS" "Cluster '$CLUSTER' creation in progress (usually about 40 minutes, limit ${TIMEOUT} minutes)."
 
   while true; do
     local STATE
@@ -34,6 +80,9 @@ wait_for_osd_cluster() {
 
     if [[ "$STATE" == "ready" ]]; then
       log_step "OSD_CLUSTER_WAIT" "SUCCESS" "Cluster '$CLUSTER' is ready"
+      local CONSOLE_URL
+      CONSOLE_URL=$(ocm describe cluster "$CLUSTER" --json 2>/dev/null | jq -r '.console.url // empty' 2>/dev/null || true)
+      log_summary 2 "Cluster creation" "SUCCESS" "Cluster '$CLUSTER' is ready after about $(( count * INTERVAL / 60 )) minutes.${CONSOLE_URL:+ OpenShift console: ${CONSOLE_URL}}"
       return 0
     fi
 
@@ -43,6 +92,7 @@ wait_for_osd_cluster() {
         | jq -r '.status.description // .description // "no details"' 2>/dev/null || echo "no details")
       log_step "OSD_CLUSTER_WAIT" "FAILURE" \
         "Cluster '$CLUSTER' entered error state: $MSG"
+      summarize_osd_failure "$CLUSTER" "Red Hat reported error state '$MSG'"
       exit 1
     fi
 
@@ -50,10 +100,14 @@ wait_for_osd_cluster() {
     if (( count > MAX )); then
       log_step "OSD_CLUSTER_WAIT" "FAILURE" \
         "Timeout: cluster '$CLUSTER' not ready after ${TIMEOUT} minutes. State: $STATE"
+      summarize_osd_failure "$CLUSTER" "it was still in state '$STATE' after ${TIMEOUT} minutes"
       exit 1
     fi
 
     echo "INFO: Cluster '$CLUSTER' state='$STATE'. Waited $(( count * INTERVAL / 60 ))min / ${TIMEOUT}min."
+    if (( count % PROGRESS_EVERY == 0 )); then
+      log_summary 2 "Cluster creation" "PROGRESS" "Cluster '$CLUSTER' creation in progress ($(( count * INTERVAL / 60 )) minutes elapsed, usually about 40). State: $STATE."
+    fi
     sleep "$INTERVAL"
   done
 }
@@ -135,6 +189,7 @@ wait_for_node_readiness() {
       local TOTAL
       TOTAL=$(echo "$NODES_OUTPUT" | wc -l | tr -d ' \t\n')
       log_step "NODE_READINESS" "SUCCESS" "All $TOTAL cluster nodes are Ready"
+      log_summary 2 "Cluster nodes" "SUCCESS" "All $TOTAL cluster nodes are Ready."
       return 0
     fi
 
@@ -142,6 +197,7 @@ wait_for_node_readiness() {
     if (( count > MAX )); then
       log_step "NODE_READINESS" "FAILURE" \
         "Timeout: node(s) still not Ready after ${TIMEOUT}min"
+      log_summary 2 "Cluster nodes" "FAILURE" "${NOT_READY} cluster node(s) were still not Ready after ${TIMEOUT} minutes." "$(summary_full_log_url 2>/dev/null || true)"
       echo "$NODES_OUTPUT" || true
       exit 1
     fi
