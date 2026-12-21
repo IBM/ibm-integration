@@ -8,7 +8,6 @@ if [ -f /opt/osd-scripts/log_helper.sh ]; then
   source /opt/osd-scripts/log_helper.sh >/dev/null
 fi
 declare -F log_summary >/dev/null || log_summary() { echo "[$3] $2: $4"; }
-declare -F summary_full_log_url >/dev/null || summary_full_log_url() { echo ""; }
 
 SPECS_FILE="${1:-}"
 STOP_FILE="${2:-}"
@@ -166,12 +165,11 @@ while true; do
   sleep "${POLL_SECONDS}"
 done
 
-FULL_LOG_URL="$(summary_full_log_url)"
 NOT_READY=$(( TOTAL - ${#READY[@]} ))
 
 for item in "${ITEMS[@]}"; do
   if [ -z "${READY[${item}]:-}" ]; then
-    log_summary 3 "$(item_label "${item}")" "FAILURE" "Not ready: ${REASON[${item}]:-no status available}." "${FULL_LOG_URL}"
+    log_summary 3 "$(item_label "${item}")" "FAILURE" "Not ready: ${REASON[${item}]:-no status available}."
   fi
 done
 
@@ -180,12 +178,12 @@ if [ "${STOP_RC}" = "0" ] && [ "${NOT_READY}" -eq 0 ]; then
   exit 0
 fi
 if [ "${STOP_RC}" = "0" ]; then
-  log_summary 3 "CP4I install" "FAILURE" "The CP4I install finished, but ${NOT_READY} of ${TOTAL} components are not ready: $(pending_names)." "${FULL_LOG_URL}"
+  log_summary 3 "CP4I install" "FAILURE" "The CP4I install finished, but ${NOT_READY} of ${TOTAL} components are not ready: $(pending_names)."
   exit 1
 fi
 if [ "${NOT_READY}" -eq 0 ]; then
-  log_summary 3 "CP4I install" "FAILURE" "All ${TOTAL} components are ready, but the installer ended with an error." "${FULL_LOG_URL}"
+  log_summary 3 "CP4I install" "FAILURE" "All ${TOTAL} components are ready, but the installer ended with an error."
   exit 1
 fi
-log_summary 3 "CP4I install" "FAILURE" "The CP4I install stopped with an error. ${#READY[@]} of ${TOTAL} components were ready. Not ready: $(pending_names)." "${FULL_LOG_URL}"
+log_summary 3 "CP4I install" "FAILURE" "The CP4I install stopped with an error. ${#READY[@]} of ${TOTAL} components were ready. Not ready: $(pending_names)."
 exit 1

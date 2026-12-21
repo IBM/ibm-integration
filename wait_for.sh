@@ -197,7 +197,7 @@ wait_for_node_readiness() {
     if (( count > MAX )); then
       log_step "NODE_READINESS" "FAILURE" \
         "Timeout: node(s) still not Ready after ${TIMEOUT}min"
-      log_summary 2 "Cluster nodes" "FAILURE" "${NOT_READY} cluster node(s) were still not Ready after ${TIMEOUT} minutes." "$(summary_full_log_url 2>/dev/null || true)"
+      log_summary 2 "Cluster nodes" "FAILURE" "${NOT_READY} cluster node(s) were still not Ready after ${TIMEOUT} minutes."
       echo "$NODES_OUTPUT" || true
       exit 1
     fi

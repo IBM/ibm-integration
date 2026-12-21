@@ -16,7 +16,7 @@ declare -F log_summary >/dev/null || log_summary() { :; }
 
 fail_version_check() {
   log_step "$1" "FAILURE" "$2"
-  log_summary 3 "CP4I version and license" "FAILURE" "$2" "$(summary_full_log_url 2>/dev/null || true)"
+  log_summary 3 "CP4I version and license" "FAILURE" "$2"
   exit 1
 }
 

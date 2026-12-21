@@ -67,10 +67,6 @@ _summary_meta() {
 _SUMMARY_INSTANCE_ID="${_SUMMARY_INSTANCE_ID:-$(_summary_meta instance/id)}"
 _SUMMARY_ZONE="${_SUMMARY_ZONE:-$(_summary_meta instance/zone | awk -F/ '{print $NF}')}"
 
-summary_full_log_url() {
-  echo "https://console.developers.google.com/logs/viewer?project=${_GCP_PROJECT}&advancedFilter=logName:osd_startup%20AND%20resource.labels.instance_id=${_SUMMARY_INSTANCE_ID}"
-}
-
 summary_secret_url() {
   echo "https://console.cloud.google.com/security/secret-manager/secret/$1/versions?project=${_GCP_PROJECT}"
 }

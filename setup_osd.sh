@@ -253,7 +253,7 @@ else
     CREATE_ERROR="$(grep -v '^[[:space:]]*$' "$CREATE_OUTPUT_FILE" 2>/dev/null | tail -n 1 | cut -c1-400 || true)"
     rm -f "$CREATE_OUTPUT_FILE"
     log_step "OSD_CREATE" "FAILURE" "Failed to submit cluster creation for ${CLUSTER_NAME} after 3 attempts."
-    log_summary 2 "Create command" "FAILURE" "Red Hat did not accept the create command for cluster '${CLUSTER_NAME}' after 3 attempts. Last message: ${CREATE_ERROR:-none}" "$(summary_full_log_url 2>/dev/null || true)"
+    log_summary 2 "Create command" "FAILURE" "Red Hat did not accept the create command for cluster '${CLUSTER_NAME}' after 3 attempts. Last message: ${CREATE_ERROR:-none}"
     exit 1
   fi
   rm -f "$CREATE_OUTPUT_FILE"
@@ -406,7 +406,7 @@ if command -v oc &>/dev/null && ! oc whoami &>/dev/null; then
       LOGIN_ERROR="${LOGIN_ERROR//${CLUSTER_ADMIN_PASS}/<hidden>}"
       log_step "CLUSTER_ADMIN_LOGIN" "FAILURE" \
         "oc login as '${CLUSTER_ADMIN_USER}' did not succeed within 15 minutes. Last error: $(echo "$LOGIN_ERROR" | tail -1). Credentials are in Secret Manager (${ADMIN_PASS_SECRET_NAME})."
-      log_summary 2 "Cluster login" "FAILURE" "The deployment VM could not log in to the cluster as '${CLUSTER_ADMIN_USER}' within 15 minutes. Last error: $(echo "$LOGIN_ERROR" | tail -1 | cut -c1-300)" "$(summary_full_log_url 2>/dev/null || true)"
+      log_summary 2 "Cluster login" "FAILURE" "The deployment VM could not log in to the cluster as '${CLUSTER_ADMIN_USER}' within 15 minutes. Last error: $(echo "$LOGIN_ERROR" | tail -1 | cut -c1-300)"
       exit 1
     fi
   fi

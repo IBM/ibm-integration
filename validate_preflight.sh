@@ -188,7 +188,7 @@ validate_preflight() {
 
   if ! ocm whoami &>/dev/null; then
     log_step "PREFLIGHT" "FAILURE" "Not authenticated with OCM. Authenticate with OCM before proceeding."
-    log_summary 1 "Red Hat login" "FAILURE" "The deployment VM is not logged in to Red Hat OpenShift Cluster Manager. Check the Red Hat client ID and client secret." "$(summary_full_log_url 2>/dev/null || true)"
+    log_summary 1 "Red Hat login" "FAILURE" "The deployment VM is not logged in to Red Hat OpenShift Cluster Manager. Check the Red Hat client ID and client secret."
     exit 1
   fi
 
