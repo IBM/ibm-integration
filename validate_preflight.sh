@@ -7,6 +7,34 @@ else
 fi
 declare -F log_summary >/dev/null || log_summary() { :; }
 
+_ipv4_to_int() {
+  local a b c d
+  IFS=. read -r a b c d <<< "$1"
+  echo $(( (10#$a << 24) + (10#$b << 16) + (10#$c << 8) + 10#$d ))
+}
+
+_cidr_within() {
+  local inner="$1" outer="$2"
+  local pattern='^([0-9]{1,3})(\.[0-9]{1,3}){3}/([0-9]{1,2})$'
+  [[ "$inner" =~ $pattern ]] || return 2
+  [[ "$outer" =~ $pattern ]] || return 2
+  local inner_ip="${inner%/*}" inner_len="${inner#*/}" outer_ip="${outer%/*}" outer_len="${outer#*/}"
+  local octet
+  for octet in ${inner_ip//./ } ${outer_ip//./ }; do
+    if (( 10#$octet > 255 )); then return 2; fi
+  done
+  if (( 10#$inner_len > 32 || 10#$outer_len > 32 )); then return 2; fi
+  inner_len=$(( 10#$inner_len ))
+  outer_len=$(( 10#$outer_len ))
+  if (( inner_len < outer_len )); then return 1; fi
+  local inner_int outer_int mask
+  inner_int=$(_ipv4_to_int "$inner_ip")
+  outer_int=$(_ipv4_to_int "$outer_ip")
+  mask=$(( (0xFFFFFFFF << (32 - outer_len)) & 0xFFFFFFFF ))
+  if (( (inner_int & mask) == (outer_int & mask) )); then return 0; fi
+  return 1
+}
+
 validate_preflight() {
   log_step "PREFLIGHT" "PROGRESS" "Running preflight validation checks"
 
@@ -181,6 +209,39 @@ validate_preflight() {
           log_summary 1 "PSC subnet availability" "PROGRESS" "Could not check whether PSC subnet '$PSC_SUBNET' is already in use. Check skipped."
         fi
       fi
+    fi
+
+    local MACHINE_CIDR_VALUE
+    MACHINE_CIDR_VALUE=$(curl -sf -H "Metadata-Flavor: Google" "${METADATA_BASE}/osd-machine-cidr" 2>/dev/null || echo "")
+    if [ -n "$MACHINE_CIDR_VALUE" ] && [ -n "$REGION" ]; then
+      local range_entries range_entry range_label range_name subnet_range range_rc
+      range_entries=("Master subnet|${MASTER_SUBNET}" "Worker subnet|${WORKER_SUBNET}")
+      if [ "$CLUSTER_ACCESS" != "public" ]; then
+        range_entries+=("PSC subnet|${PSC_SUBNET}")
+      fi
+      for range_entry in "${range_entries[@]}"; do
+        range_label="${range_entry%%|*}"
+        range_name="${range_entry#*|}"
+        if [ -z "$range_name" ]; then
+          continue
+        fi
+        subnet_range=$(gcloud compute networks subnets describe "$range_name" \
+          --region="$REGION" --project="$PROJECT_ID" --format="value(ipCidrRange)" 2>/dev/null || echo "")
+        range_rc=0
+        _cidr_within "$subnet_range" "$MACHINE_CIDR_VALUE" || range_rc=$?
+        if [ $range_rc -eq 0 ]; then
+          log_step "PREFLIGHT" "SUCCESS" "${range_label} '$range_name' (${subnet_range}) is inside the Machine CIDR ${MACHINE_CIDR_VALUE}."
+          log_summary 1 "${range_label} range" "SUCCESS" "${range_label} '$range_name' (${subnet_range}) is inside the Machine CIDR ${MACHINE_CIDR_VALUE}."
+        elif [ $range_rc -eq 1 ]; then
+          log_step "PREFLIGHT" "FAILURE" \
+            "${range_label} '$range_name' (${subnet_range}) is outside the Machine CIDR ${MACHINE_CIDR_VALUE}. The master, worker and PSC subnets must all be within the Machine CIDR range."
+          log_summary 1 "${range_label} range" "FAILURE" "${range_label} '$range_name' (${subnet_range}) is outside the Machine CIDR ${MACHINE_CIDR_VALUE}. The master, worker and PSC subnets must all be within the Machine CIDR range. Use a subnet inside ${MACHINE_CIDR_VALUE}, or change the Machine CIDR so that it covers the subnet."
+          exit 1
+        else
+          log_step "PREFLIGHT" "WARNING" "Cannot read the range of ${range_label} '$range_name', so the Machine CIDR check was skipped for it."
+          log_summary 1 "${range_label} range" "PROGRESS" "The range of ${range_label} '$range_name' could not be read. Machine CIDR check skipped."
+        fi
+      done
     fi
   else
     log_step "PREFLIGHT" "PROGRESS" "Skipping VPC existence check — project or VPC name not available from metadata."
