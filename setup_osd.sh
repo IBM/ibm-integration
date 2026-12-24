@@ -265,7 +265,14 @@ fi
 
 if command -v wait_for_osd_cluster &>/dev/null; then
   echo -e "${BLUE}Waiting for cluster ${CLUSTER_NAME} to become ready in OCM...${NC}"
-  wait_for_osd_cluster "${CLUSTER_NAME}" 60
+  OSD_WAIT_MINUTES=60
+  if (( COMPUTE_NODES > 3 )); then
+    OSD_WAIT_MINUTES=$(( 60 + (COMPUTE_NODES - 3) * 2 ))
+  fi
+  if (( OSD_WAIT_MINUTES > 720 )); then
+    OSD_WAIT_MINUTES=720
+  fi
+  wait_for_osd_cluster "${CLUSTER_NAME}" "${OSD_WAIT_MINUTES}"
 fi
 
 if command -v oc &>/dev/null && ! oc whoami &>/dev/null; then
