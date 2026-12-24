@@ -206,8 +206,38 @@ echo -e "${GREEN}WIF configuration ${WIF_NAME} ready.${NC}"
 
 echo -e "${BLUE}Initiating creation of ${CLUSTER_ACCESS} OpenShift Dedicated Cluster: ${CLUSTER_NAME}...${NC}"
 
-EXISTING_STATE=$(ocm get /api/clusters_mgmt/v1/clusters --parameter search="name='${CLUSTER_NAME}'" 2>/dev/null \
-  | jq -r '.items[0].state // empty' 2>/dev/null || true)
+STATE_DIR="/var/lib/osd-deploy"
+CLUSTER_ID_FILE="${STATE_DIR}/cluster-id"
+mkdir -p "$STATE_DIR"
+SAVED_CLUSTER_ID="$(tr -d ' \r\n\t' 2>/dev/null < "$CLUSTER_ID_FILE" || true)"
+
+save_cluster_id() {
+  local attempt id
+  for attempt in 1 2 3 4 5 6; do
+    id=$(ocm get /api/clusters_mgmt/v1/clusters --parameter search="name='${CLUSTER_NAME}'" 2>/dev/null \
+      | jq -r '[.items[]? | select(.state != "archived" and .state != "deleted")][0].id // empty' 2>/dev/null || true)
+    if [ -n "$id" ]; then
+      printf '%s\n' "$id" > "$CLUSTER_ID_FILE"
+      chmod 600 "$CLUSTER_ID_FILE"
+      log_step "OSD_CREATE" "SUCCESS" "Recorded cluster ID ${id} for '${CLUSTER_NAME}'."
+      return 0
+    fi
+    sleep 5
+  done
+  return 1
+}
+
+EXISTING_JSON=$(ocm get /api/clusters_mgmt/v1/clusters --parameter search="name='${CLUSTER_NAME}'" 2>/dev/null || true)
+EXISTING_ID=$(echo "$EXISTING_JSON" \
+  | jq -r '[.items[]? | select(.state != "archived" and .state != "deleted")][0].id // empty' 2>/dev/null || true)
+EXISTING_STATE=$(echo "$EXISTING_JSON" \
+  | jq -r '[.items[]? | select(.state != "archived" and .state != "deleted")][0].state // empty' 2>/dev/null || true)
+
+if [ -n "$EXISTING_ID" ] && [ "$EXISTING_ID" != "$SAVED_CLUSTER_ID" ]; then
+  log_step "OSD_CREATE" "FAILURE" "A cluster named '${CLUSTER_NAME}' (ID: ${EXISTING_ID}, state: ${EXISTING_STATE}) already exists and was not created by this deployment. It was left untouched."
+  log_summary 2 "Create command" "FAILURE" "A cluster named '${CLUSTER_NAME}' already exists in your Red Hat organization and was not created by this deployment, so it was left untouched. Use a different deployment name or delete that cluster first."
+  exit 1
+fi
 
 if [ "$EXISTING_STATE" == "ready" ] || [ "$EXISTING_STATE" == "installing" ]; then
   echo -e "${GREEN}Cluster '${CLUSTER_NAME}' already exists (state: ${EXISTING_STATE}). Skipping creation.${NC}"
@@ -258,6 +288,9 @@ else
   fi
   rm -f "$CREATE_OUTPUT_FILE"
 
+  if ! save_cluster_id; then
+    log_step "OSD_CREATE" "WARNING" "Could not read the cluster ID for '${CLUSTER_NAME}' right after creation. It will be tried again when the cluster is ready."
+  fi
   log_step "OSD_CREATE" "SUCCESS" "OSD cluster creation submitted successfully. Cluster: ${CLUSTER_NAME}. Polling until cluster is ready (~40 minutes)..."
   log_summary 2 "Create command" "SUCCESS" "The create command for cluster '${CLUSTER_NAME}' (${CLUSTER_ACCESS}, region ${REGION}) was accepted by Red Hat."
   echo -e "${GREEN}Cluster creation command submitted successfully!${NC}"
@@ -266,6 +299,10 @@ fi
 if command -v wait_for_osd_cluster &>/dev/null; then
   echo -e "${BLUE}Waiting for cluster ${CLUSTER_NAME} to become ready in OCM...${NC}"
   wait_for_osd_cluster "${CLUSTER_NAME}" 720
+fi
+
+if [ ! -s "$CLUSTER_ID_FILE" ] && ! save_cluster_id; then
+  log_step "OSD_CREATE" "WARNING" "No cluster ID is recorded for '${CLUSTER_NAME}'. Deleting this deployment will not delete the cluster."
 fi
 
 if command -v oc &>/dev/null && ! oc whoami &>/dev/null; then

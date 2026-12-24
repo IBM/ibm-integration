@@ -79,6 +79,7 @@ log_summary() {
     1) title="Phase 1 Pre-checks" ;;
     2) title="Phase 2 OSD cluster" ;;
     3) title="Phase 3 CP4I install" ;;
+    4) title="Teardown" ;;
     *) title="Deployment" ;;
   esac
   case "$status" in

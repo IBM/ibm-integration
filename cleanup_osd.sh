@@ -18,6 +18,7 @@ if [ -f /opt/osd-scripts/log_helper.sh ]; then
 else
   log_step() { echo "[$2] $1: $3"; }
 fi
+declare -F log_summary >/dev/null || log_summary() { :; }
 
 trap 'log_step "CLEANUP_OSD" "FAILURE" "cleanup_osd.sh exited with error on line $LINENO."' ERR
 
@@ -62,6 +63,45 @@ fetch_secret() {
 console_note() { echo "CLEANUP_OSD +${SECONDS}s $*" > /dev/console 2>&1 || true; }
 console_note "started for cluster '${CLUSTER_NAME}'"
 
+STATE_DIR="/var/lib/osd-deploy"
+CLUSTER_ID_FILE="${STATE_DIR}/cluster-id"
+
+vm_is_being_deleted() {
+  local token name zone resp
+  token=$(curl -sf -m 10 -H "Metadata-Flavor: Google" \
+    "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token" 2>/dev/null \
+    | jq -r '.access_token // empty' 2>/dev/null || true)
+  name=$(curl -sf -m 5 -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/name" 2>/dev/null || true)
+  zone=$(curl -sf -m 5 -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/zone" 2>/dev/null | awk -F/ '{print $NF}' || true)
+  if [ -z "$token" ] || [ -z "$name" ] || [ -z "$zone" ] || [ -z "$PROJECT_ID" ]; then
+    return 2
+  fi
+  resp=$(curl -sf -m 20 -G -H "Authorization: Bearer ${token}" \
+    --data-urlencode 'filter=operationType = "delete"' \
+    --data-urlencode "orderBy=creationTimestamp desc" \
+    --data-urlencode "maxResults=100" \
+    "https://compute.googleapis.com/compute/v1/projects/${PROJECT_ID}/zones/${zone}/operations" 2>/dev/null) || return 2
+  echo "$resp" | jq -e --arg n "$name" \
+    '[.items[]? | select(.operationType == "delete" and .status != "DONE" and (.targetLink | endswith("/instances/" + $n)))] | length > 0' \
+    >/dev/null 2>&1
+}
+
+if [ "${CLEANUP_FORCE:-0}" != "1" ]; then
+  GUARD_RC=0
+  vm_is_being_deleted || GUARD_RC=$?
+  if [ "$GUARD_RC" -eq 1 ]; then
+    log_step "CLEANUP_OSD" "PROGRESS" "This VM is stopping but is not being deleted. The OSD cluster '${CLUSTER_NAME}' was left running."
+    log_summary 4 "Teardown" "PROGRESS" "The deployment VM was stopped or restarted, not deleted. Your OpenShift cluster was left running. It is deleted only when the deployment is deleted."
+    console_note "VM is not being deleted, cluster left running"
+    exit 0
+  elif [ "$GUARD_RC" -ne 0 ]; then
+    log_step "CLEANUP_OSD" "FAILURE" "Could not confirm that this VM is being deleted, so the OSD cluster '${CLUSTER_NAME}' was left running. Check that the VM service account has compute.zoneOperations.list."
+    log_summary 4 "Teardown" "FAILURE" "Could not confirm that the deployment is being deleted, so your OpenShift cluster '${CLUSTER_NAME}' was left running. If you meant to delete it, delete it in Red Hat OpenShift Cluster Manager."
+    console_note "could not confirm VM deletion, cluster left running"
+    exit 1
+  fi
+fi
+
 log_step "CLEANUP_OSD" "PROGRESS" "Initiating automated cleanup for OSD cluster '$CLUSTER_NAME'..."
 
 OCM_CLIENT_ID="${OCM_CLIENT_ID:-}"
@@ -90,15 +130,21 @@ fi
 log_step "CLEANUP_OSD" "PROGRESS" "Authenticated with Red Hat OCM."
 console_note "authenticated with OCM"
 
-CLUSTER_ID=""
+CLUSTER_ID="$(tr -d ' \r\n\t' 2>/dev/null < "$CLUSTER_ID_FILE" || true)"
 CLUSTER_STATE=""
+CLUSTER_FOUND_NAME=""
 find_cluster() {
-  local attempt out
+  local attempt out kind
   for attempt in 1 2 3; do
-    if out=$(ocm get /api/clusters_mgmt/v1/clusters --parameter search="name='${CLUSTER_NAME}'" 2>&1) \
-       && echo "$out" | jq -e '.items' >/dev/null 2>&1; then
-      CLUSTER_ID=$(echo "$out" | jq -r '[.items[] | select(.state != "archived" and .state != "deleted")][0].id // empty')
-      CLUSTER_STATE=$(echo "$out" | jq -r '[.items[] | select(.state != "archived" and .state != "deleted")][0].state // empty')
+    out=$(ocm get "/api/clusters_mgmt/v1/clusters/${CLUSTER_ID}" 2>&1 || true)
+    kind=$(echo "$out" | jq -r '.kind // empty' 2>/dev/null || true)
+    if [ "$kind" = "Cluster" ]; then
+      CLUSTER_STATE=$(echo "$out" | jq -r '.state // empty')
+      CLUSTER_FOUND_NAME=$(echo "$out" | jq -r '.name // empty')
+      return 0
+    fi
+    if [ "$kind" = "Error" ] && [ "$(echo "$out" | jq -r '.status // empty' 2>/dev/null)" = "404" ]; then
+      CLUSTER_STATE=""
       return 0
     fi
     echo "OCM cluster lookup failed (attempt ${attempt}/3). Retrying in 10s..."
@@ -107,13 +153,18 @@ find_cluster() {
   return 1
 }
 
-if ! find_cluster; then
-  log_step "CLEANUP_OSD" "FAILURE" "Could not query OCM for cluster '${CLUSTER_NAME}' after 3 attempts. The cluster may still be running; delete it manually with: ocm delete cluster ${CLUSTER_NAME}"
-  exit 1
-fi
-
 if [ -z "$CLUSTER_ID" ]; then
-  log_step "CLEANUP_OSD" "PROGRESS" "No active OSD cluster found matching '${CLUSTER_NAME}'. Nothing to delete."
+  log_step "CLEANUP_OSD" "PROGRESS" "No cluster ID was recorded by this deployment, so no cluster was deleted."
+  log_summary 4 "Teardown" "PROGRESS" "No cluster was created by this deployment, so no cluster was deleted."
+elif ! find_cluster; then
+  log_step "CLEANUP_OSD" "FAILURE" "Could not query OCM for cluster ID ${CLUSTER_ID} after 3 attempts. The cluster may still be running; delete it manually with: ocm delete cluster ${CLUSTER_ID}"
+  exit 1
+elif [ -n "$CLUSTER_STATE" ] && [ -n "$CLUSTER_FOUND_NAME" ] && [ "$CLUSTER_FOUND_NAME" != "$CLUSTER_NAME" ]; then
+  log_step "CLEANUP_OSD" "FAILURE" "Cluster ID ${CLUSTER_ID} is named '${CLUSTER_FOUND_NAME}', not '${CLUSTER_NAME}'. Nothing was deleted."
+  log_summary 4 "Teardown" "FAILURE" "The recorded cluster ID belongs to a cluster named '${CLUSTER_FOUND_NAME}', not '${CLUSTER_NAME}', so nothing was deleted."
+  exit 1
+elif [ -z "$CLUSTER_STATE" ] || [ "$CLUSTER_STATE" = "archived" ] || [ "$CLUSTER_STATE" = "deleted" ]; then
+  log_step "CLEANUP_OSD" "PROGRESS" "Cluster ID ${CLUSTER_ID} no longer exists in OCM. Nothing to delete."
 elif [ "$CLUSTER_STATE" = "uninstalling" ]; then
   log_step "CLEANUP_OSD" "PROGRESS" "Cluster '${CLUSTER_NAME}' (ID: ${CLUSTER_ID}) is already uninstalling. Skipping delete request."
 else
