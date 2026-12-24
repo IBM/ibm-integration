@@ -150,9 +150,14 @@ wait_for_node_readiness() {
   local INTERVAL=30
   local MAX=$(( TIMEOUT * 60 / INTERVAL ))
   local count=0
+  local PROGRESS_EVERY=$(( ${SUMMARY_PROGRESS_SECONDS:-300} / INTERVAL ))
+  if (( PROGRESS_EVERY < 1 )); then
+    PROGRESS_EVERY=1
+  fi
 
   log_step "NODE_READINESS" "PROGRESS" \
     "Waiting for all cluster nodes to be Ready (timeout: ${TIMEOUT}min)"
+  log_summary 2 "Cluster nodes" "PROGRESS" "Waiting for all cluster nodes to be Ready (limit ${TIMEOUT} minutes)."
 
   while true; do
     if ! oc whoami &>/dev/null; then
@@ -197,12 +202,25 @@ wait_for_node_readiness() {
     if (( count > MAX )); then
       log_step "NODE_READINESS" "FAILURE" \
         "Timeout: node(s) still not Ready after ${TIMEOUT}min"
-      log_summary 2 "Cluster nodes" "FAILURE" "${NOT_READY} cluster node(s) were still not Ready after ${TIMEOUT} minutes."
+      if [ -n "$NODES_OUTPUT" ]; then
+        log_summary 2 "Cluster nodes" "FAILURE" "${NOT_READY} of $(echo "$NODES_OUTPUT" | wc -l | tr -d ' \t\n') cluster node(s) were still not Ready after ${TIMEOUT} minutes."
+      else
+        log_summary 2 "Cluster nodes" "FAILURE" "The cluster did not return its node list within ${TIMEOUT} minutes."
+      fi
       echo "$NODES_OUTPUT" || true
       exit 1
     fi
 
     echo "INFO: $NOT_READY node(s) not Ready. Waited $(( count * INTERVAL / 60 ))min / ${TIMEOUT}min."
+    if (( count % PROGRESS_EVERY == 0 )); then
+      if [ -z "$NODES_OUTPUT" ]; then
+        log_summary 2 "Cluster nodes" "PROGRESS" "Waiting for the cluster to return its node list ($(( count * INTERVAL / 60 )) minutes elapsed)."
+      else
+        local NODES_TOTAL
+        NODES_TOTAL=$(echo "$NODES_OUTPUT" | wc -l | tr -d ' \t\n')
+        log_summary 2 "Cluster nodes" "PROGRESS" "$(( NODES_TOTAL - NOT_READY )) of ${NODES_TOTAL} cluster nodes are Ready ($(( count * INTERVAL / 60 )) minutes elapsed)."
+      fi
+    fi
     sleep "$INTERVAL"
   done
 }

@@ -265,14 +265,7 @@ fi
 
 if command -v wait_for_osd_cluster &>/dev/null; then
   echo -e "${BLUE}Waiting for cluster ${CLUSTER_NAME} to become ready in OCM...${NC}"
-  OSD_WAIT_MINUTES=60
-  if (( COMPUTE_NODES > 3 )); then
-    OSD_WAIT_MINUTES=$(( 60 + (COMPUTE_NODES - 3) * 2 ))
-  fi
-  if (( OSD_WAIT_MINUTES > 720 )); then
-    OSD_WAIT_MINUTES=720
-  fi
-  wait_for_osd_cluster "${CLUSTER_NAME}" "${OSD_WAIT_MINUTES}"
+  wait_for_osd_cluster "${CLUSTER_NAME}" 720
 fi
 
 if command -v oc &>/dev/null && ! oc whoami &>/dev/null; then
@@ -421,7 +414,7 @@ fi
 
 if command -v wait_for_node_readiness &>/dev/null; then
   echo -e "${BLUE}Waiting for all cluster nodes to be Ready...${NC}"
-  wait_for_node_readiness 20
+  wait_for_node_readiness 720
 fi
 
 log_step "SETUP_OSD_DONE" "SUCCESS" "IBM OSD Cluster setup complete. All cluster nodes are Ready."
