@@ -166,6 +166,7 @@ elif [ -z "$CLUSTER_STATE" ] || [ "$CLUSTER_STATE" = "archived" ] || [ "$CLUSTER
   log_step "CLEANUP_OSD" "PROGRESS" "Cluster ID ${CLUSTER_ID} no longer exists in OCM. Nothing to delete."
 elif [ "$CLUSTER_STATE" = "uninstalling" ]; then
   log_step "CLEANUP_OSD" "PROGRESS" "Cluster '${CLUSTER_NAME}' (ID: ${CLUSTER_ID}) is already uninstalling. Skipping delete request."
+  log_summary 4 "Cluster deletion" "PROGRESS" "Red Hat is already removing your cluster '${CLUSTER_NAME}'. Follow it in Red Hat OpenShift Cluster Manager."
 else
   log_step "CLEANUP_OSD" "PROGRESS" "Submitting deletion request for cluster '${CLUSTER_NAME}' (ID: ${CLUSTER_ID}, state: ${CLUSTER_STATE})..."
   if ! ocm delete cluster "$CLUSTER_ID"; then
@@ -173,6 +174,7 @@ else
     exit 1
   fi
   log_step "CLEANUP_OSD" "SUCCESS" "Cluster deletion request accepted by Red Hat OCM. OCM continues the teardown in the background."
+  log_summary 4 "Cluster deletion" "SUCCESS" "Red Hat accepted the request to delete your cluster '${CLUSTER_NAME}'. Red Hat removes it in the background, which can take some time. Follow it in Red Hat OpenShift Cluster Manager."
   console_note "cluster delete request accepted"
 fi
 
@@ -187,6 +189,7 @@ else
     log_step "CLEANUP_OSD" "PROGRESS" "No WIF configuration named '${WIF_NAME}' found. Nothing to delete."
   else
     log_step "CLEANUP_OSD" "PROGRESS" "Deleting WIF configuration '${WIF_NAME}' (ID: ${WIF_ID})..."
+    log_summary 4 "WIF configuration" "PROGRESS" "Deleting the WIF configuration '${WIF_NAME}'. If it still exists after your cluster has disappeared from Red Hat OpenShift Cluster Manager, delete it with: ocm gcp delete wif-config ${WIF_ID}"
     WIF_DELETED=false
     for attempt in 1 2 3; do
       if WIF_DEL_OUT=$(ocm gcp delete wif-config "$WIF_ID" --fail-fast 2>&1); then
