@@ -64,7 +64,7 @@ wait_for_osd_cluster() {
 
   log_step "OSD_CLUSTER_WAIT" "PROGRESS" \
     "Polling for cluster '$CLUSTER' to become ready (timeout: ${TIMEOUT}min, polling every ${INTERVAL}s)"
-  log_summary 2 "Cluster creation" "PROGRESS" "Cluster '$CLUSTER' creation in progress (usually about 40 minutes, limit ${TIMEOUT} minutes)."
+  log_summary 2 "Cluster creation" "PROGRESS" "Cluster '$CLUSTER' creation in progress (this usually takes about 40 minutes but can take longer, limit ${TIMEOUT} minutes)."
 
   while true; do
     local STATE
@@ -106,7 +106,7 @@ wait_for_osd_cluster() {
 
     echo "INFO: Cluster '$CLUSTER' state='$STATE'. Waited $(( count * INTERVAL / 60 ))min / ${TIMEOUT}min."
     if (( count % PROGRESS_EVERY == 0 )); then
-      log_summary 2 "Cluster creation" "PROGRESS" "Cluster '$CLUSTER' creation in progress ($(( count * INTERVAL / 60 )) minutes elapsed, usually about 40). State: $STATE."
+      log_summary 2 "Cluster creation" "PROGRESS" "Cluster '$CLUSTER' creation in progress ($(( count * INTERVAL / 60 )) minutes elapsed). State: $STATE."
     fi
     sleep "$INTERVAL"
   done
