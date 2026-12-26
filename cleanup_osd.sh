@@ -60,6 +60,24 @@ fetch_secret() {
   printf '%s' "$val"
 }
 
+secret_access_command() {
+  local ref="$1" project secret
+  if [[ "$ref" =~ ^projects/([^/]+)/secrets/([^/]+)$ ]]; then
+    project="${BASH_REMATCH[1]}"
+    secret="${BASH_REMATCH[2]}"
+  else
+    project="$PROJECT_ID"
+    secret="$ref"
+  fi
+  printf 'gcloud secrets versions access latest --secret=%s --project=%s' "$secret" "$project"
+}
+
+wif_delete_steps() {
+  local wif_id="$1"
+  printf 'curl -sLo ocm https://github.com/openshift-online/ocm-cli/releases/latest/download/ocm-linux-amd64 && chmod +x ocm && ./ocm login --client-id "$(%s)" --client-secret "$(%s)" && ./ocm gcp delete wif-config %s' \
+    "$(secret_access_command "$OCM_CLIENT_ID_SECRET_NAME")" "$(secret_access_command "$OCM_CLIENT_SECRET_SECRET_NAME")" "$wif_id"
+}
+
 console_note() { echo "CLEANUP_OSD +${SECONDS}s $*" > /dev/console 2>&1 || true; }
 console_note "started for cluster '${CLUSTER_NAME}'"
 
@@ -189,7 +207,7 @@ else
     log_step "CLEANUP_OSD" "PROGRESS" "No WIF configuration named '${WIF_NAME}' found. Nothing to delete."
   else
     log_step "CLEANUP_OSD" "PROGRESS" "Deleting WIF configuration '${WIF_NAME}' (ID: ${WIF_ID})..."
-    log_summary 4 "WIF configuration" "PROGRESS" "Deleting the WIF configuration '${WIF_NAME}'. If it still exists after your cluster has disappeared from Red Hat OpenShift Cluster Manager, delete it with: ocm gcp delete wif-config ${WIF_ID}"
+    log_summary 4 "WIF configuration" "PROGRESS" "Deleting the WIF configuration '${WIF_NAME}'. If it still exists after your cluster has disappeared from Red Hat OpenShift Cluster Manager, delete it by running this in Google Cloud Shell: $(wif_delete_steps "${WIF_ID}")"
     WIF_DELETED=false
     for attempt in 1 2 3; do
       if WIF_DEL_OUT=$(ocm gcp delete wif-config "$WIF_ID" --fail-fast 2>&1); then
@@ -204,7 +222,7 @@ else
       log_summary 4 "WIF configuration" "SUCCESS" "The WIF configuration '${WIF_NAME}' was deleted."
     else
       log_step "CLEANUP_OSD" "WARNING" "Could not delete WIF configuration '${WIF_NAME}' after 3 attempts (it may still be in use while the cluster uninstalls). Delete it manually later: ocm gcp delete wif-config ${WIF_ID}"
-      log_summary 4 "WIF configuration" "WARNING" "The WIF configuration '${WIF_NAME}' could not be deleted yet, because Red Hat is still removing your cluster. After the cluster has disappeared from Red Hat OpenShift Cluster Manager, delete it with: ocm gcp delete wif-config ${WIF_ID}"
+      log_summary 4 "WIF configuration" "WARNING" "The WIF configuration '${WIF_NAME}' could not be deleted yet, because Red Hat is still removing your cluster. After the cluster has disappeared from Red Hat OpenShift Cluster Manager, delete it by running this in Google Cloud Shell: $(wif_delete_steps "${WIF_ID}")"
       WIF_FAILED=true
     fi
   fi
