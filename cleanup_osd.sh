@@ -77,9 +77,8 @@ vm_is_being_deleted() {
     return 2
   fi
   resp=$(curl -sf -m 20 -G -H "Authorization: Bearer ${token}" \
-    --data-urlencode 'filter=operationType = "delete"' \
-    --data-urlencode "orderBy=creationTimestamp desc" \
-    --data-urlencode "maxResults=100" \
+    --data-urlencode "filter=targetLink eq \".*/instances/${name}\"" \
+    --data-urlencode "maxResults=500" \
     "https://compute.googleapis.com/compute/v1/projects/${PROJECT_ID}/zones/${zone}/operations" 2>/dev/null) || return 2
   echo "$resp" | jq -e --arg n "$name" \
     '[.items[]? | select(.operationType == "delete" and .status != "DONE" and (.targetLink | endswith("/instances/" + $n)))] | length > 0' \
