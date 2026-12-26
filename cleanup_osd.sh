@@ -180,6 +180,7 @@ fi
 WIF_FAILED=false
 if ! WIF_OUT=$(ocm get /api/clusters_mgmt/v1/gcp/wif_configs 2>&1) || ! echo "$WIF_OUT" | jq -e '.items' >/dev/null 2>&1; then
   log_step "CLEANUP_OSD" "WARNING" "Could not list WIF configs from OCM. Delete '${WIF_NAME}' manually later: ocm get /api/clusters_mgmt/v1/gcp/wif_configs, then ocm gcp delete wif-config <id>"
+  log_summary 4 "WIF configuration" "WARNING" "The WIF configuration '${WIF_NAME}' could not be looked up, so it was not deleted. After your cluster has disappeared from Red Hat OpenShift Cluster Manager, find its ID with: ocm get /api/clusters_mgmt/v1/gcp/wif_configs and delete it with: ocm gcp delete wif-config <id>"
   WIF_FAILED=true
 else
   WIF_ID=$(echo "$WIF_OUT" | jq -r --arg wname "$WIF_NAME" '[.items[] | select(.display_name == $wname)][0].id // empty')
@@ -198,8 +199,10 @@ else
     done
     if [ "$WIF_DELETED" = true ]; then
       log_step "CLEANUP_OSD" "SUCCESS" "WIF configuration '${WIF_NAME}' deleted."
+      log_summary 4 "WIF configuration" "SUCCESS" "The WIF configuration '${WIF_NAME}' was deleted."
     else
       log_step "CLEANUP_OSD" "WARNING" "Could not delete WIF configuration '${WIF_NAME}' after 3 attempts (it may still be in use while the cluster uninstalls). Delete it manually later: ocm gcp delete wif-config ${WIF_ID}"
+      log_summary 4 "WIF configuration" "WARNING" "The WIF configuration '${WIF_NAME}' could not be deleted yet, because Red Hat is still removing your cluster. After the cluster has disappeared from Red Hat OpenShift Cluster Manager, delete it with: ocm gcp delete wif-config ${WIF_ID}"
       WIF_FAILED=true
     fi
   fi

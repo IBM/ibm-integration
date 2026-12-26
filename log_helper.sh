@@ -85,6 +85,7 @@ log_summary() {
   case "$status" in
     SUCCESS) severity="NOTICE" ;;
     FAILURE) severity="ERROR" ;;
+    WARNING) severity="WARNING" ;;
     *)       severity="INFO" ;;
   esac
 
