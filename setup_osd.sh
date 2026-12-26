@@ -307,13 +307,22 @@ fi
 
 if command -v oc &>/dev/null && ! oc whoami &>/dev/null; then
   echo -e "${BLUE}Configuring cluster admin IDP and performing automatic oc login...${NC}"
-  CLUSTER_ID=$(ocm describe cluster "${CLUSTER_NAME}" --json 2>/dev/null | jq -r '.id // empty' || true)
-  if [ -z "$CLUSTER_ID" ]; then
-    CLUSTER_ID=$(ocm get /api/clusters_mgmt/v1/clusters --parameter search="name='${CLUSTER_NAME}'" 2>/dev/null | jq -r '.items[0].id // empty' || true)
+  CLUSTER_ID="$(tr -d ' \r\n\t' 2>/dev/null < "$CLUSTER_ID_FILE" || true)"
+  API_URL=""
+  if [ -n "$CLUSTER_ID" ]; then
+    for attempt in {1..20}; do
+      API_URL=$(ocm get "/api/clusters_mgmt/v1/clusters/${CLUSTER_ID}" 2>/dev/null | jq -r '.api.url // empty' 2>/dev/null || true)
+      if [ -n "$API_URL" ]; then
+        break
+      fi
+      echo "Waiting for Red Hat to return the API URL of cluster ${CLUSTER_ID}... (attempt ${attempt}/20)"
+      sleep 30
+    done
   fi
-  API_URL=$(ocm describe cluster "${CLUSTER_NAME}" --json 2>/dev/null | jq -r '.api.url // empty' || true)
-  if [ -z "$API_URL" ]; then
-    API_URL=$(ocm get /api/clusters_mgmt/v1/clusters --parameter search="name='${CLUSTER_NAME}'" 2>/dev/null | jq -r '.items[0].api.url // empty' || true)
+  if [ -z "$CLUSTER_ID" ] || [ -z "$API_URL" ]; then
+    log_step "CLUSTER_ADMIN_LOGIN" "FAILURE" "Could not get the cluster ID or API URL for '${CLUSTER_NAME}' from Red Hat (ID: '${CLUSTER_ID:-none}'), so the deployment VM cannot log in to the cluster."
+    log_summary 2 "Cluster login" "FAILURE" "The deployment VM could not get the API address of cluster '${CLUSTER_NAME}' from Red Hat, so it could not log in. Restart the deployment VM to try again."
+    exit 1
   fi
   if [ -n "$CLUSTER_ID" ] && [ -n "$API_URL" ]; then
     CLUSTER_ADMIN_USER="osdadmin"
